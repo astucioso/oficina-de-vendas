@@ -76,8 +76,13 @@
     return (job.status === 'pending' || ATTENTION.has(job.status)) && new Date(job.dueAt).getTime() < Date.now();
   }
 
+  function currentJobs(jobs = state.jobs) {
+    if (!isCloud || isDemo) return jobs;
+    return jobs.map((job, index) => ({ job, index })).sort((a, b) => (Date.parse(b.job.createdAt) || 0) - (Date.parse(a.job.createdAt) || 0) || b.index - a.index).slice(0, 1).map(item => item.job);
+  }
+
   function getReadyJobs() {
-    return state.jobs.filter((job) => job.status === 'pending').sort((a, b) => new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime());
+    return currentJobs().filter((job) => job.status === 'pending').sort((a, b) => new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime());
   }
 
   function hasFolderTransport() {
@@ -424,6 +429,7 @@
   }
 
   function renderJobs() {
+    if (isCloud && !isDemo) state.jobs = currentJobs();
     const pendingJobs = state.jobs.filter((job) => job.status === 'pending');
     const ready = getReadyJobs();
     const today = saoPauloDate();
@@ -456,7 +462,8 @@
     } else {
       banner.hidden = true;
     }
-    const filter = $('queue-filter').value;
+    const filter = isCloud && !isDemo ? 'all' : $('queue-filter').value;
+    $('queue-filter').hidden = isCloud && !isDemo;
     let jobs = state.jobs.filter((job) => filter === 'all' || (filter === 'pending' ? job.status === 'pending' : filter === 'attention' ? ATTENTION.has(job.status) : ['pending', 'printing'].includes(job.status) || ATTENTION.has(job.status)));
     jobs.sort((a, b) => new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime() || new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
     $('list-count').textContent = jobs.length;
@@ -480,7 +487,7 @@
       const result = await api('/api/jobs');
       if (!state.authenticated || (isStatic && requestedStore !== state.folderStore)) return;
       if (!result || !Array.isArray(result.jobs)) throw new Error('A central retornou uma fila inválida. Tente atualizar.');
-      state.jobs = result.jobs;
+      state.jobs = currentJobs(result.jobs);
       state.device = result.device || null;
       state.transportError = result.transportError || null;
       try { state.transport = await api('/api/transport'); } catch (error) { if (error.status === 401) throw error; }
@@ -513,19 +520,14 @@
 
   function addFiles(files) {
     if (state.busy) return;
-    const rejected = [];
-    for (const file of files) {
-      if (!/\.pdf$/i.test(file.name) || !['', 'application/pdf', 'application/octet-stream'].includes(file.type)) {
-        rejected.push(`${file.name}: escolha um PDF.`);
-      } else if (file.size > MAX_FILE_BYTES) {
-        rejected.push(`${file.name}: o limite é 20 MB por arquivo.`);
-      } else if (file.size < 8) {
-        rejected.push(`${file.name}: o arquivo está vazio ou incompleto.`);
-      } else if (!state.files.some((existing) => existing.name === file.name && existing.size === file.size && existing.lastModified === file.lastModified)) {
-        state.files.push(file);
-      }
-    }
-    if (rejected.length) showToast(rejected.slice(0, 3).join(' ') + (rejected.length > 3 ? ` Mais ${rejected.length - 3} arquivos não foram adicionados.` : ''), 'error', 10000);
+    const selected = Array.from(files || []);
+    if (!selected.length) return;
+    if (selected.length !== 1) return showToast('Escolha somente um PDF por vez. Nenhum dos arquivos desta seleção foi enviado ou substituído.', 'error', 10000);
+    const file = selected[0];
+    if (!/\.pdf$/i.test(file.name) || !['', 'application/pdf', 'application/octet-stream'].includes(file.type)) return showToast(`${file.name}: escolha um PDF.`, 'error');
+    if (file.size > MAX_FILE_BYTES) return showToast(`${file.name}: o limite é 20 MB.`, 'error');
+    if (file.size < 8) return showToast(`${file.name}: o arquivo está vazio ou incompleto.`, 'error');
+    state.files = [file];
     renderSelectedFiles();
   }
 
@@ -538,12 +540,13 @@
     $('batch-title').disabled = state.busy;
     $('due-date').disabled = state.busy;
     $('due-time').disabled = state.busy;
-    $('upload-submit').innerHTML = state.busy ? 'Enviando…' : `Enviar para o Osmir <span aria-hidden="true">→</span>`;
+    $('upload-submit').innerHTML = state.busy ? 'Substituindo arquivo…' : `Enviar e substituir arquivo <span aria-hidden="true">→</span>`;
   }
 
   async function uploadFiles(event) {
     event.preventDefault();
     if (state.busy || !state.files.length) return;
+    if (state.files.length !== 1) return showToast('Escolha somente um PDF. Envie um arquivo por vez para substituir o atual.', 'error');
     if (isDemo) return showToast('Esta é uma simulação. Nenhum arquivo foi enviado.', 'warning');
     if (!hasFolderTransport()) {
       if (isCloud) return showToast('Aguarde a conexão com a central online e tente novamente.', 'warning');
@@ -554,40 +557,28 @@
     let dueAt;
     try { dueAt = dueISO($('due-date').value, $('due-time').value); } catch (error) { return showToast(error.message, 'error'); }
     if (new Date(dueAt).getTime() < Date.now() && !window.confirm('O prazo de postagem informado já passou. Você conferiu no Mercado Livre se estas etiquetas ainda são válidas e quer enviá-las mesmo assim?')) return;
-    const files = [...state.files];
+    const file = state.files[0];
     const title = $('batch-title').value.trim();
-    const failures = [];
-    const remaining = [];
-    let succeeded = 0;
     state.busy = true;
     renderSelectedFiles();
     $('upload-progress').hidden = false;
-    $('upload-progress-bar').max = files.length;
+    $('upload-progress-bar').max = 1;
     $('upload-progress-bar').value = 0;
-    for (let index = 0; index < files.length; index += 1) {
-      const file = files[index];
-      $('upload-progress-label').textContent = `Enviando ${index + 1} de ${files.length}: ${file.name}`;
-      try {
-        const result = await api('/api/jobs', { method: 'POST', headers: { 'Content-Type': 'application/pdf', 'X-Filename': encodeURIComponent(file.name), 'X-Title': encodeURIComponent(title || file.name.replace(/\.pdf$/i, '')), 'X-Due-At': dueAt }, body: file });
-        succeeded += 1;
-        if (result?.transportError) failures.push(`${file.name}: salvo na central, mas o envio à pasta não foi confirmado. ${typeof result.transportError === 'string' ? result.transportError : 'Confira a pasta de envio.'}`);
-      } catch (error) {
-        failures.push(`${file.name}: ${error.message}`);
-        remaining.push(file);
-        if (error.status === 401) {
-          remaining.push(...files.slice(index + 1));
-          break;
-        }
-      }
-      $('upload-progress-bar').value = index + 1;
+    $('upload-progress-label').textContent = `Enviando e substituindo: ${file.name}`;
+    try {
+      const result = await api('/api/jobs', { method: 'POST', headers: { 'Content-Type': 'application/pdf', 'X-Filename': encodeURIComponent(file.name), 'X-Title': encodeURIComponent(title || file.name.replace(/\.pdf$/i, '')), 'X-Due-At': dueAt }, body: file });
+      state.files = [];
+      $('upload-progress-bar').value = 1;
+      if (result?.transportError) showToast(`Arquivo salvo, mas o envio à pasta não foi confirmado. ${typeof result.transportError === 'string' ? result.transportError : 'Confira a pasta de envio.'}`, 'error', 14000);
+      else showToast(isCloud ? 'Arquivo substituído. Este é o único PDF disponível na tela de impressão.' : 'Arquivo enviado à central. Confira a sincronização da pasta.');
+    } catch (error) {
+      showToast(`Não foi possível confirmar a substituição. ${error.message || 'Confira a conexão.'} Confira o arquivo atual antes de tentar novamente.`, 'error', 14000);
+    } finally {
+      state.busy = false;
+      $('pdf-files').value = '';
+      $('upload-progress').hidden = true;
+      renderSelectedFiles();
     }
-    state.files = remaining;
-    state.busy = false;
-    $('pdf-files').value = '';
-    $('upload-progress').hidden = true;
-    renderSelectedFiles();
-    if (succeeded) showToast(isCloud ? `${succeeded} ${succeeded === 1 ? 'arquivo salvo' : 'arquivos salvos'} na fila online de impressão.` : `${succeeded} ${succeeded === 1 ? 'arquivo adicionado' : 'arquivos adicionados'} à central. A chegada na DURVEX depende da sincronização da pasta.`);
-    if (failures.length) showToast(failures.slice(0, 2).join(' ') + (failures.length > 2 ? ` Mais ${failures.length - 2} arquivos precisam de conferência.` : ''), 'error', 14000);
     await refreshJobs({ silent: true });
   }
 

@@ -2,6 +2,16 @@
 
 O Worker serve o site e a API na mesma origem HTTPS. O banco Cloudflare D1 guarda a fila, sessões e os PDFs privados em partes de 512 KiB. Nenhum PDF de cliente entra nos arquivos públicos do site ou do GitHub. O sistema não depende de um processo, pasta ou sincronizador no computador.
 
+## Um arquivo atual
+
+`GET /api/jobs` expõe somente o PDF atual para a administração e o operador. `settings.current_job_id` identifica esse arquivo; em bancos anteriores sem esse ponteiro, a leitura usa o registro não arquivado mais recente. A implantação pode inicializar o ponteiro com o mesmo identificador, sem mudar os bytes do arquivo.
+
+Enviar outro PDF válido substitui o arquivo atual em uma única transação: grava o novo conteúdo, troca o ponteiro e só depois remove os chunks dos arquivos anteriores. Os metadados e o histórico das tentativas anteriores continuam privados no banco. Validação inválida, falha de gravação ou quota cheia desfazem toda a substituição e mantêm o PDF anterior disponível.
+
+Enquanto uma impressão estiver em andamento, a substituição é bloqueada. Triggers no banco também fecham a corrida entre uma nova preparação e a troca do ponteiro. Uma tela desatualizada não imprime um identificador anterior: recebe `409` com `file_replaced` e deve recarregar o arquivo atual.
+
+O mesmo hash do arquivo atual recebe `409`, mantendo a cópia existente. Reenviar o conteúdo de um arquivo anterior restaura o mesmo identificador e histórico com os chunks validados, nome, título e prazo do novo envio. Se já havia tentativas, `hasPrintHistory` permanece verdadeiro e a operação é apresentada como reimpressão.
+
 ## Publicação
 
 1. Prepare os arquivos estáticos finais e informe o diretório em `assets.directory` no `wrangler.jsonc`.
@@ -31,7 +41,7 @@ O responsável cria uma senha de 12 a 256 caracteres no próprio site. O servido
 - Até 20 MiB por PDF, 500 páginas por arquivo e 300 MiB de PDFs privados no banco.
 - Cada preparação aceita até 20 arquivos, 500 páginas e 40 MiB somados. Para vários pedidos, exporte um PDF do lote no marketplace.
 - O prazo informado é a data limite de postagem. Todo arquivo pendente fica disponível para imprimir imediatamente, inclusive quando o prazo é amanhã ou em outro dia futuro. Assim os pedidos podem ser separados e embalados com antecedência.
-- Os arquivos não expiram automaticamente por padrão. Continuam salvos para novas impressões manuais, respeitando o limite de armazenamento privado de 300 MiB. O histórico de tentativas e as datas originais são preservados.
+- O arquivo atual não expira automaticamente por padrão e continua disponível para impressões manuais. A substituição por outro upload remove o conteúdo anterior, mantendo seus metadados e tentativas. Reimprimir o arquivo atual mantém os mesmos bytes e a data do upload; reenviar um arquivo anterior registra a data do novo envio. O limite de armazenamento privado é de 300 MiB.
 - A limpeza automática de PDFs só é ativada quando `PDF_RETENTION_DAYS` recebe explicitamente um número positivo. Quando ativada, ela remove cópias de arquivos `print_requested`, `cancelled` ou `failed` após o prazo informado; fontes pendentes, em impressão ou incertas são preservadas. Ausência da variável ou valor zero desativa essa limpeza.
 - A administração pode arquivar um PDF finalizado por `POST /api/jobs/:id/archive` com `{ "confirmDelete": true }`. Essa ação libera espaço e remove a disponibilidade daquele PDF para reimpressão, mantendo os metadados do histórico.
 - PDFLib valida documentos reais no Worker. PDFs grandes podem exigir mais CPU que a franquia gratuita de uma invocação; verifique a execução real no plano da conta. Os testes locais não medem a franquia do provedor.

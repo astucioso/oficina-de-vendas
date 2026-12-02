@@ -5,9 +5,11 @@ Aplicação hospedada em Cloudflare Workers, com fila e PDFs privados no D1.
 - Administração: https://durvex-etiquetas.kanekihugo546476.workers.dev/
 - Impressão: https://durvex-etiquetas.kanekihugo546476.workers.dev/imprimir/
 
-O administrador envia os PDFs pelo navegador. O operador conecta o computador
-com um código de uso único e imprime os arquivos novos. Os arquivos ficam no
-servidor; a operação não usa pasta compartilhada nem servidor no computador.
+O administrador envia um PDF por vez pelo navegador. O novo PDF substitui o
+arquivo atual; somente um arquivo fica disponível para o operador. O operador
+conecta o computador com um código de uso único e imprime ou reimprime esse
+arquivo. Os dados ficam no servidor; a operação não usa pasta compartilhada
+nem servidor no computador.
 As telas consultam novas informações a cada 30 segundos enquanto estão abertas.
 
 ## Manutenção do código
@@ -40,15 +42,16 @@ valida o tamanho das páginas e usa SHA-256 para conferir os downloads. Uma trav
 no D1 impede duas solicitações de impressão simultâneas da mesma fila.
 
 O navegador registra uma impressão solicitada. A equipe confere fisicamente a
-saída das etiquetas e a postagem dos pacotes. Cada arquivo permanece visível
-com a data de postagem e permite novas cópias pelo botão REIMPRIMIR. Não há
-limite de repetições manuais. Cada repetição cria uma tentativa nova no
-histórico; os arquivos anteriores não são incluídos automaticamente nos novos.
+saída das etiquetas e a postagem dos pacotes. O arquivo atual permanece visível
+com a data de postagem e permite novas cópias pelo botão REIMPRIMIR até ser
+substituído por outro PDF. Não há limite de repetições manuais. Cada repetição
+cria uma tentativa nova no histórico.
 
-Há espaço para 300 MiB de PDFs. Por padrão, os PDFs permanecem guardados até
-arquivamento manual, sem exclusão automática por idade. Uma política de
-retenção só é aplicada quando configurada expressamente. Não apague dados
-reais para executar testes de manutenção.
+O envio é validado antes da substituição. A gravação do novo PDF, a troca do
+arquivo atual e a remoção da cópia PDF anterior ocorrem na mesma transação;
+uma falha preserva o arquivo anterior. O histórico de metadados e tentativas
+permanece privado. Cada PDF pode ter até 20 MiB; a quota total é de 300 MiB.
+Não apague dados reais para executar testes de manutenção.
 
 O fluxo de API foi verificado por HTTPS com um PDF sintético de mais de 3 MiB,
 armazenamento em sete partes, pareamento, sessão, concorrência e integridade.

@@ -122,14 +122,15 @@ test('tomorrow at 13h is visible and printable now without being treated as a re
   const prepared = await preparedBatch();
   prepared.jobs[0].dueAt = '2026-12-02T16:00:00.000Z';
   prepared.jobs[1].dueAt = '2026-12-04T16:00:00.000Z';
+  prepared.jobs = [prepared.jobs[0]];
   const calls = connectMock(api, prepared);
   api.state.jobs.reverse();
   api.render();
-  assert.equal(elements.get('count').textContent, 2);
+  assert.equal(elements.get('count').textContent, 1);
   assert.equal(elements.get('print-all').disabled, false);
-  assert.equal(elements.get('primary-label').textContent, 'IMPRIMIR TUDO');
+  assert.equal(elements.get('primary-label').textContent, 'IMPRIMIR ARQUIVO');
   assert.equal(elements.get('deadline').textContent, 'Prazo de postagem: amanhã até 13:00. Você já pode imprimir.');
-  assert.deepEqual(Array.from(api.readyJobs(), job => job.id), ['job-0', 'job-1']);
+  assert.deepEqual(Array.from(api.readyJobs(), job => job.id), ['job-0']);
   await api.printAll();
   await settle();
   assert.equal(printCalls, 1, 'The stub receives a real merged PDF; no Windows printer is invoked by this test');
@@ -231,21 +232,18 @@ test('operator cloud mode does not offer an unauthorized requeue action', async 
 test('requested files remain visible with an absolute deadline and a manual reprint button', async () => {
   const { api, elements } = await loadStation(() => {}, { cloudMode: true, cloudAuthenticated: true, now: '2026-12-01T12:00:00.000Z' });
   api.state.jobs = [
-    { id: 'finished', title: 'Arquivo anterior', status: 'print_requested', dueAt: '2026-12-02T16:00:00.000Z', purged: 0 },
-    { id: 'new', title: 'Arquivo novo', status: 'pending', dueAt: '2026-12-03T16:00:00.000Z', purged: 0 },
-    { id: 'deleted', title: 'Removido', status: 'print_requested', dueAt: '2026-12-02T16:00:00.000Z', purged: 1 },
-    { id: 'cancelled', title: 'Cancelado', status: 'cancelled', dueAt: '2026-12-02T16:00:00.000Z', purged: 0 },
+    { id: 'finished', title: 'Arquivo anterior', status: 'print_requested', dueAt: '2026-12-02T16:00:00.000Z', createdAt: '2026-12-01T12:00:00Z', purged: 0 },
+    { id: 'deleted', title: 'Removido', status: 'print_requested', dueAt: '2026-12-02T16:00:00.000Z', createdAt: '2026-12-01T10:00:00Z', purged: 1 },
+    { id: 'cancelled', title: 'Cancelado', status: 'cancelled', dueAt: '2026-12-02T16:00:00.000Z', createdAt: '2026-12-01T09:00:00Z', purged: 0 },
   ];
   api.render();
   assert.equal(elements.get('queue-details').hidden, false);
   assert.ok(!html.includes('<details id="queue-details"'), 'Files and dates cannot be collapsed');
   const cards = elements.get('file-list').children;
-  assert.equal(cards.length, 2);
-  assert.equal(cards[0].children[0].children[0].textContent, 'Arquivo novo');
-  assert.equal(cards[0].children[1].textContent, 'IMPRIMIR');
-  assert.equal(cards[1].children[0].children[1].textContent, 'Prazo de postagem: 02/12/2026 (amanhã) até 13:00');
-  assert.equal(cards[1].children[0].children[2].textContent, 'Impressão já solicitada');
-  assert.equal(cards[1].children[1].textContent, 'REIMPRIMIR');
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].children[0].children[1].textContent, 'Prazo de postagem: 02/12/2026 (amanhã) até 13:00');
+  assert.equal(cards[0].children[0].children[2].textContent, 'Impressão já solicitada');
+  assert.equal(cards[0].children[1].textContent, 'REIMPRIMIR');
   api.state.jobs = [api.state.jobs[0]];
   api.render();
   assert.equal(elements.get('count').textContent, 1);
@@ -256,7 +254,7 @@ test('requested files remain visible with an absolute deadline and a manual repr
   assert.equal(elements.get('print-all').hidden, true);
   assert.equal(elements.get('print-hint').hidden, true);
   assert.equal(elements.get('next-step').hidden, true);
-  assert.match(elements.get('instruction').textContent, /Escolha o arquivo abaixo e aperte REIMPRIMIR/);
+  assert.match(elements.get('instruction').textContent, /Aperte REIMPRIMIR no arquivo abaixo/);
 });
 
 test('every manual repeat identifies reprinting before PrintJS, uses explicit selection, and blocks double clicks', async () => {
@@ -314,16 +312,17 @@ test('a new file prints individually without the reprint flag or a reprint notic
   assert.deepEqual(calls, ['print_requested']);
 });
 
-test('multiple previous files are offered for reprinting without a false empty-queue message', async () => {
+test('a stale multi-file response exposes only the latest current PDF', async () => {
   const { api, elements } = await loadStation(() => {}, { cloudMode: true, cloudAuthenticated: true });
-  api.state.jobs = ['print_requested', 'uncertain', 'failed'].map((status, index) => ({ id: `previous-${index}`, title: `Arquivo ${index}`, status, dueAt: '2026-12-02T16:00:00.000Z', purged: 0 }));
+  api.state.jobs = ['print_requested', 'uncertain', 'failed'].map((status, index) => ({ id: `previous-${index}`, title: `Arquivo ${index}`, status, dueAt: '2026-12-02T16:00:00.000Z', createdAt: `2026-12-01T1${index}:00:00Z`, purged: 0 }));
   api.render();
-  assert.equal(elements.get('count').textContent, 3);
-  assert.equal(elements.get('count-label').textContent, 'arquivos disponíveis para reimprimir');
+  assert.equal(elements.get('count').textContent, 1);
+  assert.equal(elements.get('count-label').textContent, 'arquivo disponível para reimprimir');
   assert.equal(elements.get('print-all').hidden, true);
-  assert.equal(elements.get('file-list').children.length, 3);
+  assert.equal(elements.get('file-list').children.length, 1);
+  assert.equal(elements.get('file-list').children[0].children[0].children[0].textContent, 'Arquivo 2');
   assert.ok(elements.get('file-list').children.every(card => card.children[1].textContent === 'REIMPRIMIR'));
-  api.state.jobs.push({ id: 'new', title: 'Novo arquivo', status: 'pending', dueAt: '2026-12-03T16:00:00.000Z', purged: 0 });
+  api.state.jobs.push({ id: 'new', title: 'Novo arquivo', status: 'pending', dueAt: '2026-12-03T16:00:00.000Z', createdAt: '2026-12-01T15:00:00Z', purged: 0 });
   api.render();
   assert.equal(elements.get('count').textContent, 1);
   assert.equal(elements.get('count-label').textContent, 'arquivo novo para imprimir');
@@ -374,8 +373,29 @@ test('a mixed queue sends explicit new-only identifiers even when an old attempt
   assert.equal(elements.get('count').textContent, 1);
   assert.equal(elements.get('print-all').hidden, false);
   assert.equal(elements.get('file-list').children[0].children[1].textContent, 'IMPRIMIR');
-  assert.equal(elements.get('file-list').children[1].children[1].textContent, 'REIMPRIMIR');
+  assert.equal(elements.get('file-list').children.length, 1);
   await api.printAll(); await settle();
   assert.deepEqual(selections, [{ jobIds: ['job-1'] }]);
   assert.equal(elements.get('reprint-notice').hidden, true);
+});
+
+test('a replacement detected while preparing refreshes the card without printing either PDF automatically', async () => {
+  let prints = 0, reservations = 0;
+  const { api, elements } = await loadStation(() => { prints++; }, { cloudMode: true, cloudAuthenticated: true });
+  const prepared = await preparedBatch(); prepared.jobs = [prepared.jobs[0]];
+  connectMock(api, prepared);
+  api.state.jobs[0].status = 'print_requested';
+  api.state.store.prepareBrowserPrint = async () => { reservations++; throw Object.assign(new Error('Arquivo substituído'), { code: 'file_replaced' }); };
+  api.state.store.listJobs = async () => ({ jobs: [{ id: 'replacement', title: 'Novo PDF atual', filename: 'novo.pdf', dueAt: '2026-12-03T16:00:00Z', createdAt: '2026-12-01T15:00:00Z', status: 'pending', hasPrintHistory: false }] });
+  await api.printJob('job-0');
+  assert.equal(reservations, 1);
+  assert.equal(prints, 0);
+  assert.equal(api.state.busy, false);
+  assert.equal(elements.get('reprint-notice').hidden, true);
+  assert.equal(elements.get('file-list').children.length, 1);
+  assert.equal(elements.get('file-list').children[0].children[0].children[0].textContent, 'Novo PDF atual');
+  assert.equal(elements.get('primary-label').textContent, 'IMPRIMIR ARQUIVO');
+  assert.match(elements.get('error-detail').textContent, /Confira a data e aperte o botão/);
+  await api.printJob('job-0');
+  assert.equal(reservations, 1, 'A stale card identity cannot accidentally select the new PDF');
 });

@@ -21,13 +21,17 @@
     if (day === brazilDay(tomorrow)) return 'amanhã';
     return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(value));
   }
+  function currentJobs() {
+    if (!isCloud) return state.jobs;
+    return state.jobs.map((job, index) => ({ job, index })).sort((a, b) => (Date.parse(b.job.createdAt) || 0) - (Date.parse(a.job.createdAt) || 0) || b.index - a.index).slice(0, 1).map(item => item.job);
+  }
   function hasHistory(job) { return job.hasPrintHistory === true || ['print_requested', 'failed', 'uncertain', 'submitted'].includes(job.status); }
   function isNewJob(job) { return job.status === 'pending' && !hasHistory(job) && !job.purged; }
-  function readyJobs() { return state.jobs.filter(isNewJob).sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt)); }
+  function readyJobs() { return currentJobs().filter(isNewJob).sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt)); }
   function absoluteDay(value) { return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(value)); }
   function fileDeadline(value) { const absolute = absoluteDay(value), relative = deadlineDay(value); return `${absolute}${relative !== absolute ? ` (${relative})` : ''} até ${clock(value)}`; }
   function renderFiles() {
-    const jobs = state.jobs.filter(job => !job.purged && ['pending', 'printing', 'print_requested', 'failed', 'uncertain', 'submitted'].includes(job.status)).sort((a, b) => Number(!isNewJob(a)) - Number(!isNewJob(b)) || (isNewJob(a) ? new Date(a.dueAt) - new Date(b.dueAt) : new Date(b.dueAt) - new Date(a.dueAt)));
+    const jobs = currentJobs().filter(job => !job.purged && ['pending', 'printing', 'print_requested', 'failed', 'uncertain', 'submitted'].includes(job.status));
     $('queue-details').hidden = !state.store || !jobs.length;
     $('file-list').replaceChildren();
     const labels = { pending: 'Novo · aguardando impressão', printing: 'Solicitação em andamento', print_requested: 'Impressão já solicitada', submitted: 'Envio à fila já solicitado', failed: 'Tentativa anterior com erro', uncertain: 'Confira a tentativa anterior' };
@@ -67,7 +71,7 @@
 
   function render() {
     const ready = readyJobs();
-    const previous = state.jobs.filter(job => !job.purged && ['pending', 'print_requested', 'failed', 'uncertain'].includes(job.status) && hasHistory(job));
+    const previous = currentJobs().filter(job => !job.purged && ['pending', 'print_requested', 'failed', 'uncertain'].includes(job.status) && hasHistory(job));
     const onlyPrevious = Boolean(isCloud && state.store && !ready.length && previous.length);
     $('main-title').hidden = onlyPrevious;
     $('count').textContent = onlyPrevious ? previous.length : ready.length;
@@ -104,8 +108,8 @@
       $('print-hint').textContent = 'Essa configuração é feita uma vez por quem prepara os pedidos.';
       connection('Pasta ainda não conectada', true);
     } else {
-      $('primary-label').textContent = ready.length ? 'IMPRIMIR TUDO' : 'NENHUM ARQUIVO NOVO';
-      $('instruction').textContent = ready.length ? 'O botão grande imprime somente os arquivos novos. Confira o papel na impressora.' : onlyPrevious ? 'Escolha o arquivo abaixo e aperte REIMPRIMIR para solicitar outra cópia.' : state.jobs.length ? 'Se precisar de outra cópia, use REIMPRIMIR no arquivo abaixo.' : isCloud ? 'Os próximos arquivos aparecem aqui quando forem enviados à central online.' : 'Os próximos arquivos aparecem aqui quando a pasta sincronizar.';
+      $('primary-label').textContent = ready.length ? (isCloud ? 'IMPRIMIR ARQUIVO' : 'IMPRIMIR TUDO') : 'NENHUM ARQUIVO NOVO';
+      $('instruction').textContent = ready.length ? (isCloud ? 'Confira o papel na impressora e aperte IMPRIMIR ARQUIVO.' : 'O botão grande imprime somente os arquivos novos. Confira o papel na impressora.') : onlyPrevious ? 'Aperte REIMPRIMIR no arquivo abaixo para solicitar outra cópia.' : state.jobs.length ? 'Se precisar de outra cópia, use REIMPRIMIR no arquivo abaixo.' : isCloud ? 'O arquivo aparece aqui quando for enviado pela central online.' : 'Os próximos arquivos aparecem aqui quando a pasta sincronizar.';
       $('print-hint').textContent = directShortcut ? 'Aperte uma vez e aguarde. Arquivos anteriores só se repetem ao clicar em REIMPRIMIR.' : 'Se o navegador abrir uma janela, confirme em “Imprimir”. Arquivos anteriores só se repetem ao clicar em REIMPRIMIR.';
       connection(isCloud ? 'Conectado à central online' : `Pasta conectada · ${state.handle.name}`);
     }
@@ -233,7 +237,7 @@
 
   async function printJob(id) {
     if (state.busy || state.connecting || !state.store) return;
-    const job = state.jobs.find(value => value.id === id && !value.purged);
+    const job = currentJobs().find(value => value.id === id && !value.purged);
     if (!job || !['pending', 'print_requested', 'failed', 'uncertain'].includes(job.status)) return;
     const repeating = hasHistory(job);
     if (repeating && !isCloud) return;
@@ -282,6 +286,15 @@
       watchdog = setTimeout(() => conclude('uncertain', new Error('A janela de impressão ficou aberta ou não respondeu. Confira o navegador e o papel antes de repetir.')), 300000);
       window.printJS({ printable: encoded, type: 'pdf', base64: true, showModal: false, frameId: `durvex-${String(prepared.requestId).replace(/[^a-zA-Z0-9_-]/g, '')}`, onError: error => { void conclude('uncertain', error); }, onLoadingEnd: () => { void conclude('print_requested'); }, onPrintDialogClose: () => { void conclude('print_requested'); }, onIncompatibleBrowser: () => { void conclude('uncertain', new Error('Abra a tela no Chrome ou Edge do computador da impressora.')); } });
     } catch (error) {
+      if (error.code === 'file_replaced') {
+        if (prepared?.jobs?.length) await conclude('uncertain', error);
+        else { state.busy = false; await refresh(); }
+        state.reprinting = null;
+        $('reprint-notice').hidden = true; $('result').hidden = true;
+        setError('O arquivo foi substituído por um novo PDF. A tela foi atualizada. Confira a data e aperte o botão do arquivo disponível.', 'O arquivo disponível mudou.');
+        render();
+        return;
+      }
       if (prepared?.jobs?.length) await conclude('uncertain', error);
       else { state.busy = false; setError(error.message || (isCloud ? 'Não foi possível preparar as etiquetas. Confira a internet e tente novamente.' : 'Não foi possível preparar as etiquetas. Confira a pasta e tente novamente.')); await refresh(); render(); }
     }

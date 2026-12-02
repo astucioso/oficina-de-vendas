@@ -11,6 +11,7 @@ const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const sqlite = new DatabaseSync(':memory:');
 sqlite.exec(await readFile(path.join(project, 'cloud/schema.sql'), 'utf8'));
 let maxStatements = 0, maxD1Calls = 0;
+let beforeBatch = null;
 const invocationCounters = new AsyncLocalStorage();
 const params = values => values.map(value => value instanceof ArrayBuffer ? new Uint8Array(value) : value);
 class D1Statement {
@@ -33,6 +34,7 @@ const DB = {
   async batch(batch) {
     const count = invocationCounters.getStore();
     if (count) count.calls++;
+    if (beforeBatch) await beforeBatch(batch);
     sqlite.exec('BEGIN IMMEDIATE');
     try { const output = batch.map(value => value.execute('run', true)); sqlite.exec('COMMIT'); return output; }
     catch (error) { sqlite.exec('ROLLBACK'); throw error; }
@@ -130,15 +132,6 @@ try {
   assert.equal(pendingHistory.hasPrintHistory, true);
   assert.equal((await api('/api/print/prepare', { cookie: operator, json: {} })).json.jobs.length, 0);
   assert.equal((await api('/api/print/prepare', { cookie: operator, json: { jobIds: [job.id] } })).response.status, 409);
-  const freshBytes = Buffer.concat([fixture, Buffer.from('\n% SECOND SYNTHETIC LABEL - NO CUSTOMER\n')]);
-  const freshUpload = await api('/api/jobs', { method: 'POST', cookie: admin, headers: { ...uploadHeaders, 'X-Title': encodeURIComponent('NOVO TESTE — não imprimir') }, body: freshBytes });
-  assert.equal(freshUpload.response.status, 201);
-  assert.equal(freshUpload.json.job.hasPrintHistory, false);
-  const mixedDefault = await api('/api/print/prepare', { cookie: operator, json: {} });
-  assert.equal(mixedDefault.response.status, 200);
-  assert.deepEqual(mixedDefault.json.jobs.map(value => value.id), [freshUpload.json.job.id]);
-  assert.equal(sqlite.prepare('SELECT status FROM jobs WHERE id=?').get(job.id).status, 'pending');
-  assert.equal((await api('/api/print/finish', { cookie: operator, json: { requestId: mixedDefault.json.requestId, status: 'print_requested' } })).response.status, 200);
   const alreadyUsedAttemptIds = sqlite.prepare('SELECT id FROM attempts WHERE job_id=?').all(job.id).map(value => value.id);
   const competingPendingCopies = await Promise.all([api('/api/print/prepare', { cookie: operator, json: { jobIds: [job.id], reprint: true } }), api('/api/print/prepare', { cookie: operator, json: { jobIds: [job.id], reprint: true } })]);
   assert.deepEqual(competingPendingCopies.map(value => value.response.status).sort(), [200, 409]);
@@ -191,15 +184,97 @@ try {
   for (const oldAttempt of preservedAttempts) assert.deepEqual({ ...sqlite.prepare('SELECT * FROM attempts WHERE id=?').get(oldAttempt.id) }, oldAttempt);
   checked('Explicit operator reprints create fresh attempts, preserve file dates and history, block competing copies and ignore stale acknowledgments without automatic repeats.');
 
+  const uploadReplacement = async mark => api('/api/jobs', { method: 'POST', cookie: admin, headers: { ...uploadHeaders, 'X-Title': encodeURIComponent('TESTE ATUAL ' + mark) }, body: Buffer.concat([fixture, Buffer.from('\n% SYNTHETIC REPLACEMENT ' + mark + '\n')]) });
+  const originalHistory = sqlite.prepare('SELECT * FROM attempts WHERE job_id=? ORDER BY started_at,id').all(job.id).map(value => ({ ...value }));
+  const replacement = await uploadReplacement('SECOND');
+  assert.equal(replacement.response.status, 201, JSON.stringify(replacement.json));
+  const currentSecond = replacement.json.job;
+  assert.notEqual(currentSecond.id, job.id);
+  for (const cookie of [admin, operator]) assert.deepEqual((await api('/api/jobs', { cookie })).json.jobs.map(value => value.id), [currentSecond.id]);
+  for (const oldAttempt of originalHistory) assert.deepEqual({ ...sqlite.prepare('SELECT * FROM attempts WHERE id=?').get(oldAttempt.id) }, oldAttempt);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM pdf_chunks WHERE job_id=?').get(job.id).count, 0);
+  assert.equal(sqlite.prepare('SELECT purged FROM jobs WHERE id=?').get(job.id).purged, 1);
+  assert([403, 404, 409].includes((await api('/api/print/prepare', { cookie: operator, json: { jobIds: [job.id], reprint: true } })).response.status));
+  assert([403, 404, 409].includes((await api('/api/print/prepare', { cookie: admin, json: { jobIds: [job.id], reprint: true } })).response.status));
+  assert([403, 404, 409].includes((await api('/api/jobs/' + job.id + '/pdf?requestId=' + prepared.requestId + '&attemptId=' + job.attemptId, { cookie: operator })).response.status));
+  const beforeBadUpload = sqlite.prepare('SELECT COUNT(*) AS count FROM jobs').get().count;
+  assert.equal((await api('/api/jobs', { method: 'POST', cookie: admin, headers: uploadHeaders, body: Buffer.from('THIS IS NOT A PDF') })).response.status, 400);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM jobs').get().count, beforeBadUpload);
+  assert.deepEqual((await api('/api/jobs', { cookie: operator })).json.jobs.map(value => value.id), [currentSecond.id]);
+  checked('Uploading a new current PDF hides the prior file from the queue and printing, preserves private history, and a failed upload leaves the current PDF intact.');
+
+  let replacementDuringClaim = null;
+  beforeBatch = async batch => {
+    if (!batch.some(value => /\bINSERT\s+INTO\s+print_requests\b/i.test(value.sql))) return;
+    beforeBatch = null;
+    replacementDuringClaim = await uploadReplacement('THIRD');
+    assert.equal(replacementDuringClaim.response.status, 201);
+  };
+  const staleClaim = await api('/api/print/prepare', { cookie: operator, json: { jobIds: [currentSecond.id] } });
+  assert.equal(beforeBatch, null, 'The claim-race hook was not exercised.');
+  assert.equal(staleClaim.response.status, 409, JSON.stringify(staleClaim.json));
+  const currentThird = replacementDuringClaim.json.job;
+  assert.deepEqual((await api('/api/jobs', { cookie: operator })).json.jobs.map(value => value.id), [currentThird.id]);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM print_requests WHERE status='printing'").get().count, 0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM attempts WHERE job_id=?').get(currentSecond.id).count, 0);
+  assert([403, 404, 409].includes((await api('/api/print/prepare', { cookie: operator, json: { jobIds: [currentSecond.id], reprint: true } })).response.status));
+
+  let claimedBeforeReplacement = null;
+  const jobsBeforeConflict = sqlite.prepare('SELECT COUNT(*) AS count FROM jobs').get().count;
+  beforeBatch = async batch => {
+    if (!batch.some(value => /\bINSERT\s+INTO\s+jobs\b/i.test(value.sql))) return;
+    beforeBatch = null;
+    claimedBeforeReplacement = await api('/api/print/prepare', { cookie: operator, json: { jobIds: [currentThird.id] } });
+    assert.equal(claimedBeforeReplacement.response.status, 200);
+  };
+  const blockedReplacement = await uploadReplacement('FOURTH');
+  assert.equal(beforeBatch, null, 'The replacement-race hook was not exercised.');
+  assert.equal(blockedReplacement.response.status, 409, JSON.stringify(blockedReplacement.json));
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM jobs').get().count, jobsBeforeConflict);
+  assert.deepEqual((await api('/api/jobs', { cookie: operator })).json.jobs.map(value => value.id), [currentThird.id]);
+  assert.equal(sqlite.prepare('SELECT request_id FROM jobs WHERE id=?').get(currentThird.id).request_id, claimedBeforeReplacement.json.requestId);
+  const keptPdf = await api('/api/jobs/' + currentThird.id + '/pdf?requestId=' + claimedBeforeReplacement.json.requestId + '&attemptId=' + claimedBeforeReplacement.json.jobs[0].attemptId, { cookie: operator });
+  assert.equal(keptPdf.response.status, 200);
+  assert.equal(createHash('sha256').update(Buffer.from(await keptPdf.response.arrayBuffer())).digest('hex'), currentThird.sha256);
+  await api('/api/print/finish', { cookie: operator, json: { requestId: prepared.requestId, status: 'print_requested' } });
+  assert.equal(sqlite.prepare('SELECT status FROM jobs WHERE id=?').get(currentThird.id).status, 'printing');
+  assert.equal((await api('/api/print/finish', { cookie: operator, json: { requestId: claimedBeforeReplacement.json.requestId, status: 'print_requested' } })).response.status, 200);
+  for (let copy = 0; copy < 3; copy++) {
+    assert.equal((await api('/api/print/prepare', { cookie: operator, json: {} })).json.jobs.length, 0);
+    const copyRequest = await api('/api/print/prepare', { cookie: operator, json: { jobIds: [currentThird.id], reprint: true } });
+    assert.equal(copyRequest.response.status, 200);
+    assert.equal((await api('/api/print/finish', { cookie: operator, json: { requestId: copyRequest.json.requestId, status: 'print_requested' } })).response.status, 200);
+  }
+  assert.equal((await api('/api/print/prepare', { cookie: operator, json: {} })).json.jobs.length, 0);
+  assert.deepEqual((await api('/api/jobs', { cookie: operator })).json.jobs.map(value => value.id), [currentThird.id]);
+  sqlite.prepare("DELETE FROM settings WHERE key='current_job_id'").run();
+  assert.deepEqual((await api('/api/jobs', { cookie: operator })).json.jobs.map(value => value.id), [currentThird.id]);
+  checked('Forced replacement-versus-print interleavings fail closed in both orders; old IDs and acknowledgments cannot print or complete the new current PDF, while current manual copies remain repeatable.');
+
+  const restored = await api('/api/jobs', { method: 'POST', cookie: admin, headers: { ...uploadHeaders, 'X-Title': encodeURIComponent('RESTAURADO — TESTE SINTÉTICO') }, body: fixture });
+  assert.equal(restored.response.status, 201);
+  assert.equal(restored.json.job.id, job.id);
+  assert.equal(restored.json.job.hasPrintHistory, true);
+  assert.equal(restored.json.job.sha256, job.sha256);
+  assert.deepEqual((await api('/api/jobs', { cookie: operator })).json.jobs.map(value => value.id), [job.id]);
+  assert.equal((await api('/api/print/prepare', { cookie: operator, json: {} })).json.jobs.length, 0);
+  const restoredCopy = await api('/api/print/prepare', { cookie: operator, json: { jobIds: [job.id], reprint: true } });
+  assert.equal(restoredCopy.response.status, 200);
+  const restoredDownload = await api('/api/jobs/' + job.id + '/pdf?requestId=' + restoredCopy.json.requestId + '&attemptId=' + restoredCopy.json.jobs[0].attemptId, { cookie: operator });
+  assert.equal(restoredDownload.response.status, 200);
+  assert(Buffer.from(await restoredDownload.response.arrayBuffer()).equals(fixture));
+  await api('/api/print/finish', { cookie: operator, json: { requestId: prepared.requestId, status: 'print_requested' } });
+  assert.equal(sqlite.prepare('SELECT status FROM jobs WHERE id=?').get(job.id).status, 'printing');
+  assert.equal(sqlite.prepare('SELECT request_id FROM jobs WHERE id=?').get(job.id).request_id, restoredCopy.json.requestId);
+  assert.equal((await api('/api/print/finish', { cookie: operator, json: { requestId: restoredCopy.json.requestId, status: 'print_requested' } })).response.status, 200);
+  for (const oldAttempt of originalHistory) assert.deepEqual({ ...sqlite.prepare('SELECT * FROM attempts WHERE id=?').get(oldAttempt.id) }, oldAttempt);
+  checked('Reuploading a replaced hash restores only that current PDF with its private attempt history intact and explicit reprint required; an old acknowledgment still cannot complete the restored attempt.');
+
   sqlite.prepare('UPDATE jobs SET updated_at=? WHERE id=?').run('2000-01-01T00:00:00.000Z', job.id);
   await worker.scheduled({}, env);
   assert.equal(sqlite.prepare('SELECT purged FROM jobs WHERE id=?').get(job.id).purged, 0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM pdf_chunks WHERE job_id=?').get(job.id).count, 1);
-  await worker.scheduled({}, { ...env, PDF_RETENTION_DAYS: '7' });
-  assert.equal(sqlite.prepare('SELECT purged FROM jobs WHERE id=?').get(job.id).purged, 1);
-  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM pdf_chunks WHERE job_id=?').get(job.id).count, 0);
-  assert([409, 410].includes((await api('/api/print/prepare', { cookie: operator, json: { jobIds: [job.id], reprint: true } })).response.status));
-  checked('Scheduled maintenance preserves old PDFs by default; deletion happens only with explicit retention and prevents later reprinting.');
+  checked('Scheduled maintenance preserves the current PDF indefinitely by default.');
 
   delete env.ADMIN_PASSWORD;
   env.SETUP_TOKEN = randomBytes(32).toString('hex');

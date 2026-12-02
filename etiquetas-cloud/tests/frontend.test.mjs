@@ -38,7 +38,7 @@ class Element {
   showModal() { this.open = true; }
 }
 
-async function loadUI(demo, { staticMode = false, cloudMode = false, directoryPicker = null, savedHandle = null, availableIndexedDB = false, sessionResult = { authenticated: false }, hash = '', now = null } = {}) {
+async function loadUI(demo, { staticMode = false, cloudMode = false, directoryPicker = null, savedHandle = null, availableIndexedDB = false, sessionResult = { authenticated: false }, hash = '', now = null, server = null } = {}) {
   const ClockDate = now ? class extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return Date.parse(now); } } : Date;
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
   const elements = new Map(ids.map((id) => [id, new Element(id)]));
@@ -111,6 +111,7 @@ async function loadUI(demo, { staticMode = false, cloudMode = false, directoryPi
     },
     async fetch(path, options = {}) {
       network.push({ path, options });
+      if (server) return server(path, options);
       return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), async json() { if (path === '/api/session') return sessionResult; if (path === '/api/jobs') return { jobs: [], device: null }; if (path === '/api/transport') return { mode: 'cloud', configured: true }; return { authenticated: true, role: 'admin' }; } };
     },
   });
@@ -206,14 +207,69 @@ test('all public interface and shortcut text uses the DURVEX name', async () => 
 
 test('invalid and oversized files do not enter the selected upload list', async () => {
   const { api } = await loadUI('admin');
-  api.addFiles([
+  for (const file of [
     { name: 'etiquetas.pdf', type: 'application/pdf', size: 10000, lastModified: 1 },
     { name: 'etiquetas.pdf', type: 'application/pdf', size: 10000, lastModified: 1 },
     { name: 'pagina.html', type: 'text/html', size: 10000, lastModified: 2 },
     { name: 'grande.pdf', type: 'application/pdf', size: 21 * 1024 * 1024, lastModified: 3 },
-  ]);
+  ]) api.addFiles([file]);
   assert.equal(api.state.files.length, 1);
   assert.equal(api.state.files[0].name, 'etiquetas.pdf');
+});
+
+test('the picker and drop target accept only one PDF and never silently replace with a multi-file selection', async () => {
+  const { api, elements, network } = await loadUI(undefined, { cloudMode: true });
+  const first = { name: 'atual.pdf', type: 'application/pdf', size: 10000, lastModified: 1 };
+  const second = { name: 'outro.pdf', type: 'application/pdf', size: 10000, lastModified: 2 };
+  assert.ok(!/id="pdf-files"[^>]*\bmultiple\b/.test(html));
+  api.addFiles([first]);
+  elements.get('drop-zone').handlers.drop({ dataTransfer: { files: [first, second] }, preventDefault() {} });
+  assert.equal(api.state.files.length, 1);
+  assert.equal(api.state.files[0], first);
+  assert.match(elements.get('toast-region').children.at(-1).textContent, /Escolha somente um PDF/);
+  assert.equal(network.filter(call => call.path === '/api/jobs' && call.options.method === 'POST').length, 0);
+  api.addFiles([second]);
+  assert.equal(api.state.files.length, 1);
+  assert.equal(api.state.files[0], second);
+  assert.match(elements.get('upload-submit').innerHTML, /Enviar e substituir arquivo/);
+  assert.match(html, /Novo PDF substitui o arquivo disponível na tela de impressão/);
+});
+
+test('two single uploads replace the displayed PDF and a failed replacement preserves the current one', async () => {
+  let current = { id: 'original', title: 'Original', filename: 'original.pdf', status: 'pending', bytes: 1000, dueAt: '2026-12-02T16:00:00Z', createdAt: '2026-12-01T09:00:00Z' };
+  let serial = 0;
+  const response = (body, status = 200) => ({ ok: status < 400, status, headers: new Headers({ 'content-type': 'application/json' }), async json() { return body; } });
+  const loaded = await loadUI(undefined, { cloudMode: true, now: '2026-12-01T12:00:00Z', server(path, options) {
+    if (path === '/api/session') return response({ authenticated: true, role: 'admin' });
+    if (path === '/api/transport') return response({ mode: 'cloud', configured: true });
+    if (path === '/api/jobs' && options.method === 'POST') {
+      if (options.body.name === 'invalido.pdf') return response({ error: 'PDF inválido', code: 'invalid_pdf' }, 422);
+      serial++;
+      current = { ...current, id: `new-${serial}`, filename: options.body.name, title: options.body.name, createdAt: `2026-12-01T1${serial}:00:00Z` };
+      return response({ job: current }, 201);
+    }
+    if (path === '/api/jobs') return response({ jobs: [current], device: null });
+    return response({});
+  } });
+  const { api, elements, network } = loaded;
+  elements.get('due-date').value = '2026-12-02';
+  for (const name of ['primeiro.pdf', 'segundo.pdf']) {
+    api.addFiles([{ name, type: 'application/pdf', size: 1000, lastModified: serial + 1 }]);
+    await elements.get('upload-form').handlers.submit({ preventDefault() {} });
+    assert.equal(api.state.jobs.length, 1);
+    assert.equal(api.state.jobs[0].filename, name);
+    assert.equal(api.state.files.length, 0);
+  }
+  const beforeFailure = current;
+  api.addFiles([{ name: 'invalido.pdf', type: 'application/pdf', size: 1000, lastModified: 9 }]);
+  await elements.get('upload-form').handlers.submit({ preventDefault() {} });
+  assert.equal(current, beforeFailure);
+  assert.equal(api.state.jobs.length, 1);
+  assert.equal(api.state.jobs[0].filename, 'segundo.pdf');
+  assert.equal(api.state.files[0].name, 'invalido.pdf');
+  assert.equal(network.filter(call => call.path === '/api/jobs' && call.options.method === 'POST').length, 3);
+  assert.match(elements.get('queue-list').innerHTML, /segundo.pdf/);
+  assert.ok(!elements.get('queue-list').innerHTML.includes('primeiro.pdf'));
 });
 
 test('transport failure is visible and never described as arrival at the madeireira', async () => {

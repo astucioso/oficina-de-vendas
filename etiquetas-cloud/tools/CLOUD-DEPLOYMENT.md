@@ -57,9 +57,12 @@ computador já conectado, a central exige confirmar sua substituição.
 
 ## Uso diário
 
-O responsável envia o PDF original de etiquetas 100 × 150 mm e informa o prazo.
-Na DURVEX, basta abrir a tela de impressão e apertar **IMPRIMIR TUDO** uma
-vez. A equipe confere as etiquetas que saíram, identifica os pacotes e faz a
+O responsável envia um PDF original de etiquetas 100 × 150 mm e informa o prazo.
+O botão **Enviar e substituir arquivo** troca o PDF atual pelo novo. Envie um
+PDF com todas as etiquetas que devem ficar disponíveis nesse momento.
+Na DURVEX, basta abrir a tela e apertar **IMPRIMIR ARQUIVO** na primeira
+solicitação ou **REIMPRIMIR** para outra cópia. A equipe confere as etiquetas,
+identifica os pacotes e faz a
 postagem dentro do prazo informado no marketplace.
 
 O sistema registra **impressão solicitada**, pois o navegador não consegue
@@ -67,28 +70,25 @@ comprovar a saída física do papel. Não há repetição automática de tentati
 que já começaram. Interrupções ficam como **incertas** após cinco minutos e
 exigem conferência antes de solicitar outra tentativa.
 
-Os arquivos continuam disponíveis com suas datas na tela de impressão da DURVEX. Para
-obter outra cópia, use **REIMPRIMIR** no arquivo desejado. Não há limite de
-reimpressões manuais: cada clique autorizado gera uma nova tentativa e mantém
-o histórico das anteriores. Um arquivo encerrado não volta sozinho à fila de
-**IMPRIMIR TUDO**. Mesmo se ele for recolocado como pendente pela administração,
-o histórico de tentativa permanece e a madeireira usa **REIMPRIMIR** para pedir
-outra cópia. O botão geral imprime somente arquivos sem tentativa anterior.
+Somente o PDF atual aparece na tela, com a data de postagem em destaque.
+Ele continua disponível depois de uma solicitação de impressão e pode ser
+reimpresso manualmente quantas vezes for necessário até o próximo envio.
+Cada repetição gera uma tentativa nova e mantém o histórico anterior.
+Mesmo se voltar a pendente, seu histórico o identifica como **REIMPRIMIR**.
 
 ## Limites e manutenção
 
 - PDFs: até 20 MB, de 1 a 500 páginas, todas em 100 × 150 mm na posição vertical.
   O sistema recusa A4 e não redimensiona etiquetas.
-- Lote: até 20 arquivos, 40 MB e 500 páginas. Divida lotes maiores antes da
-  impressão ou prepare um PDF com várias etiquetas dentro desses limites.
+- Apenas um arquivo fica disponível. Ele pode conter várias etiquetas,
+  respeitando o limite de 20 MB e 500 páginas.
 - Armazenamento privado: a API limita os PDFs mantidos a 300 MB. O administrador
   pode arquivar PDFs antigos fora da fila; o histórico permanece e o PDF
   arquivado deixa de estar disponível para reimpressão.
-- Por padrão, o agendamento de manutenção não apaga PDFs por idade. Eles ficam
-  disponíveis até arquivamento manual ou até uma política de retenção ser
-  configurada expressamente em `PDF_RETENTION_DAYS`. Essa política opcional não
-  apaga arquivos pendentes, em impressão ou incertos. O limite total de 300 MB
-  continua valendo; arquive conscientemente os PDFs que não precisa manter.
+- A substituição remove a cópia PDF anterior somente no mesmo batch em que
+  o novo arquivo e seu ponteiro são gravados. Uma falha desfaz todo o batch e
+  preserva o atual. Metadados e tentativas anteriores permanecem privados.
+  Sem novo envio, o PDF atual não expira automaticamente por padrão.
 - O plano Cloudflare e os limites reais de CPU, consultas e serialização devem
   ser conferidos durante a validação do deploy. Testes locais em SQLite não
   provam execução no runtime Cloudflare.

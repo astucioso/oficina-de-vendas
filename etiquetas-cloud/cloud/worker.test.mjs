@@ -87,13 +87,12 @@ test('abandoned print requests become uncertain without an automatic retry',asyn
  assert.equal((await api(env,'/api/print/finish',{method:'POST',cookie:admin,json:{requestId:batch.requestId,status:'print_requested'}})).status,409);
  }finally{db.close();}
 });
-test('corruption in any pending PDF prevents every claim, including future posting deadlines',async()=>{
- const{db,env}=await fixture();try{const admin=await login(env);const first=await(await upload(env,admin,await pdf('first'))).json(),second=await(await upload(env,admin,await pdf('second'))).json();const future=await(await upload(env,admin,await pdf('future'),{dueAt:new Date(Date.now()+48*3600000).toISOString()})).json();
- db.raw.prepare('UPDATE pdf_chunks SET bytes=? WHERE job_id=?').run(new Uint8Array([1,2,3]),second.job.id);
+test('a corrupt current PDF cannot be claimed, including a future posting deadline',async()=>{
+ const{db,env}=await fixture();try{const admin=await login(env);const current=await(await upload(env,admin,await pdf('corrupt-current'),{dueAt:new Date(Date.now()+48*3600000).toISOString()})).json();
+ db.raw.prepare('UPDATE pdf_chunks SET bytes=? WHERE job_id=?').run(new Uint8Array([1,2,3]),current.job.id);
  assert.equal((await api(env,'/api/print/prepare',{method:'POST',cookie:admin,json:{}})).status,409);
  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status='printing'").get().n,0);
  assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM print_requests').get().n,0);
- const selected=await(await api(env,'/api/print/prepare',{method:'POST',cookie:admin,json:{jobIds:[first.job.id,future.job.id]}})).json();assert.equal(selected.jobs.length,2);assert.ok(selected.jobs.some(job=>job.id===future.job.id));
  }finally{db.close();}
 });
 test('a future posting deadline is immediately printable in the normal unfiltered queue',async()=>{
@@ -137,16 +136,17 @@ test('an upload transaction rollback never publishes half of a PDF',async()=>{
 test('a competing print claim is rejected by the database unique active-request constraint',async()=>{
  const{db,env}=await fixture();try{const admin=await login(env);await upload(env,admin,await pdf('parallel-one'));await upload(env,admin,await pdf('parallel-two'));
   const responses=await Promise.all([api(env,'/api/print/prepare',{method:'POST',cookie:admin,json:{}}),api(env,'/api/print/prepare',{method:'POST',cookie:admin,json:{}})]);assert.deepEqual(responses.map(response=>response.status).sort(),[200,409]);
-  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM print_requests WHERE status='printing'").get().n,1);assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM attempts WHERE status='printing'").get().n,2);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM print_requests WHERE status='printing'").get().n,1);assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM attempts WHERE status='printing'").get().n,1);
  }finally{db.close();}
 });
 test('PDFs never expire by default; explicit optional retention preserves pending and uncertain sources',async()=>{
- const{db,env}=await fixture();try{const admin=await login(env);const jobs=[];for(const label of ['old-final','old-pending','old-uncertain'])jobs.push((await(await upload(env,admin,await pdf(label))).json()).job);const old=new Date(Date.now()-31*86400000).toISOString();
-  db.raw.prepare("UPDATE jobs SET status='cancelled',updated_at=? WHERE id=?").run(old,jobs[0].id);db.raw.prepare("UPDATE jobs SET status='pending',updated_at=? WHERE id=?").run(old,jobs[1].id);db.raw.prepare("UPDATE jobs SET status='uncertain',updated_at=? WHERE id=?").run(old,jobs[2].id);
-  await worker.scheduled({},env);assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM jobs WHERE purged=1').get().n,0);assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM pdf_chunks').get().n,3);assert.equal((await api(env,`/api/jobs/${jobs[0].id}/pdf`,{cookie:admin})).status,200);
+ const{db,env}=await fixture();try{const admin=await login(env);const{job}=await(await upload(env,admin,await pdf('old-current'))).json();const old=new Date(Date.now()-31*86400000).toISOString();
+  for(const status of ['pending','uncertain']){db.raw.prepare('UPDATE jobs SET status=?,updated_at=? WHERE id=?').run(status,old,job.id);await worker.scheduled({},{...env,PDF_RETENTION_DAYS:'30'});assert.equal(db.raw.prepare('SELECT purged FROM jobs WHERE id=?').get(job.id).purged,0);}
+  db.raw.prepare("UPDATE jobs SET status='cancelled',updated_at=? WHERE id=?").run(old,job.id);
+  await worker.scheduled({},env);assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM jobs WHERE purged=1').get().n,0);assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM pdf_chunks').get().n,1);assert.equal((await api(env,`/api/jobs/${job.id}/pdf`,{cookie:admin})).status,200);
   await worker.scheduled({},{...env,PDF_RETENTION_DAYS:'0'});assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM jobs WHERE purged=1').get().n,0);
-  await worker.scheduled({},{...env,PDF_RETENTION_DAYS:'30'});const after=db.raw.prepare('SELECT id,purged FROM jobs ORDER BY id').all();assert.equal(after.find(row=>row.id===jobs[0].id).purged,1);assert.equal(after.find(row=>row.id===jobs[1].id).purged,0);assert.equal(after.find(row=>row.id===jobs[2].id).purged,0);
-  assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM pdf_chunks').get().n,2);assert.equal((await api(env,`/api/jobs/${jobs[0].id}/pdf`,{cookie:admin})).status,410);
+  await worker.scheduled({},{...env,PDF_RETENTION_DAYS:'30'});assert.equal(db.raw.prepare('SELECT purged FROM jobs WHERE id=?').get(job.id).purged,1);
+  assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM pdf_chunks').get().n,0);assert.equal((await api(env,`/api/jobs/${job.id}/pdf`,{cookie:admin})).status,410);
  }finally{db.close();}
 });
 test('multi-chunk PDF downloads use bounded groups and detect a missing or altered chunk',async()=>{
@@ -189,10 +189,10 @@ test('concurrent manual reprints reserve once and stale callbacks cannot change 
   const row=db.raw.prepare('SELECT status,attempt_id,request_id FROM jobs WHERE id=?').get(job.id);assert.equal(row.status,'printing');assert.equal(row.attempt_id,current.jobs[0].attemptId);assert.equal(row.request_id,current.requestId);assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM attempts WHERE job_id=?').get(job.id).n,2);
  }finally{db.close();}
 });
-test('manual selection is claimed all-or-nothing when one source changes before the transaction',async()=>{
- const{db,env}=await fixture();try{const admin=await login(env);const first=(await(await upload(env,admin,await pdf('manual-cas-first'))).json()).job,second=(await(await upload(env,admin,await pdf('manual-cas-second'))).json()).job;
-  const original=db.batch.bind(db);db.batch=async statements=>{if(statements[0]?.sql.startsWith('INSERT INTO print_requests'))db.raw.prepare("UPDATE jobs SET status='cancelled' WHERE id=?").run(second.id);return original(statements);};
-  const response=await api(env,'/api/print/prepare',{method:'POST',cookie:admin,json:{jobIds:[first.id,second.id],reprint:true}});assert.equal(response.status,409);assert.equal(db.raw.prepare('SELECT status FROM jobs WHERE id=?').get(first.id).status,'pending');assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM print_requests').get().n,0);assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM attempts').get().n,0);
+test('a changed current source is never claimed using stale state',async()=>{
+ const{db,env}=await fixture();try{const admin=await login(env);const{job}=await(await upload(env,admin,await pdf('manual-cas-current'))).json();
+  const original=db.batch.bind(db);db.batch=async statements=>{if(statements[0]?.sql.startsWith('INSERT INTO print_requests'))db.raw.prepare("UPDATE jobs SET status='cancelled' WHERE id=?").run(job.id);return original(statements);};
+  const response=await api(env,'/api/print/prepare',{method:'POST',cookie:admin,json:{jobIds:[job.id],reprint:true}});assert.equal(response.status,409);assert.equal(db.raw.prepare('SELECT status FROM jobs WHERE id=?').get(job.id).status,'cancelled');assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM print_requests').get().n,0);assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM attempts').get().n,0);
  }finally{db.close();}
 });
 test('a requeued file keeps its print-history marker and needs explicit manual reprinting',async()=>{
@@ -205,5 +205,34 @@ test('a requeued file keeps its print-history marker and needs explicit manual r
   const missingIntent=await api(env,'/api/print/prepare',{method:'POST',cookie:operator,json:{jobIds:[job.id]}});assert.equal(missingIntent.status,409);assert.equal((await missingIntent.json()).code,'reprint_required');
   const manual=await api(env,'/api/print/prepare',{method:'POST',cookie:operator,json:{jobIds:[job.id],reprint:true}});assert.equal(manual.status,200);const batch=await manual.json();assert.equal(batch.jobs[0].hasPrintHistory,true);assert.notEqual(batch.jobs[0].attemptId,original.jobs[0].attemptId);assert.notEqual(batch.jobs[0].attemptId,afterRequeue.attemptId);
   const history=db.raw.prepare('SELECT id FROM attempts WHERE job_id=?').all(job.id);assert.equal(history.length,2);assert.ok(history.some(attempt=>attempt.id===original.jobs[0].attemptId));assert.ok(history.some(attempt=>attempt.id===batch.jobs[0].attemptId));
+ }finally{db.close();}
+});
+test('upload exposes only the current file and can restore an earlier hash without losing its history',async()=>{
+ const{db,env}=await fixture();try{const admin=await login(env),operator=(await pair(env,admin)).cookie,firstBytes=await pdf('singleton-first');const first=(await(await upload(env,admin,firstBytes)).json()).job;
+  const printed=await(await api(env,'/api/print/prepare',{method:'POST',cookie:operator,json:{}})).json();await api(env,'/api/print/finish',{method:'POST',cookie:operator,json:{requestId:printed.requestId,status:'print_requested'}});
+  const second=(await(await upload(env,admin,await pdf('singleton-second'))).json()).job;
+  for(const cookie of [admin,operator]){const listed=await(await api(env,'/api/jobs',{cookie})).json();assert.deepEqual(listed.jobs.map(job=>job.id),[second.id]);}
+  assert.equal(db.raw.prepare('SELECT purged FROM jobs WHERE id=?').get(first.id).purged,1);assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM pdf_chunks WHERE job_id=?').get(first.id).n,0);
+  const oldPrepare=await api(env,'/api/print/prepare',{method:'POST',cookie:operator,json:{jobIds:[first.id],reprint:true}});assert.equal(oldPrepare.status,409);assert.equal((await oldPrepare.json()).code,'file_replaced');
+  const oldDownload=await api(env,`/api/jobs/${first.id}/pdf?requestId=${printed.requestId}&attemptId=${printed.jobs[0].attemptId}`,{cookie:operator});assert.equal(oldDownload.status,409);assert.equal((await oldDownload.json()).code,'file_replaced');
+  const deadline=new Date(Date.now()+72*3600000).toISOString();const restored=await upload(env,admin,firstBytes,{name:'arquivo-atual-restaurado.pdf',dueAt:deadline});assert.equal(restored.status,201);const current=(await restored.json()).job;assert.equal(current.id,first.id);assert.equal(current.filename,'arquivo-atual-restaurado.pdf');assert.equal(current.dueAt,deadline);assert.equal(current.hasPrintHistory,true);assert.equal(current.purged,false);
+  assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM attempts WHERE job_id=?').get(first.id).n,1);assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM pdf_chunks WHERE job_id=?').get(second.id).n,0);assert.equal(db.raw.prepare('SELECT purged FROM jobs WHERE id=?').get(second.id).purged,1);
+  const currentDownload=await api(env,`/api/jobs/${first.id}/pdf`,{cookie:admin});assert.deepEqual(new Uint8Array(await currentDownload.arrayBuffer()),firstBytes);
+  assert.equal((await(await api(env,'/api/print/prepare',{method:'POST',cookie:operator,json:{}})).json()).jobs.length,0);const reprint=await api(env,'/api/print/prepare',{method:'POST',cookie:operator,json:{jobIds:[first.id],reprint:true}});assert.equal(reprint.status,200);assert.notEqual((await reprint.json()).jobs[0].attemptId,printed.jobs[0].attemptId);
+ }finally{db.close();}
+});
+test('invalid or partially failed replacement leaves the previous pointer and PDF untouched',async()=>{
+ const{db,env}=await fixture();try{const admin=await login(env),bytes=await pdf('keep-current-on-failure'),{job}=await(await upload(env,admin,bytes)).json();assert.equal((await upload(env,admin,await pdf('bad-replacement',210,297))).status,400);
+  const replacementId=crypto.randomUUID();db.raw.exec("CREATE TRIGGER reject_replacement_pointer BEFORE UPDATE OF value ON settings WHEN NEW.key='current_job_id' BEGIN SELECT RAISE(ABORT,'synthetic_pointer_failure'); END;");
+  assert.equal((await upload(env,admin,await pdf('pointer-write-failure-'+replacementId))).status,500);assert.equal(db.raw.prepare('SELECT value FROM settings WHERE key=?').get('current_job_id').value,job.id);assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM jobs').get().n,1);
+  const listed=await(await api(env,'/api/jobs',{cookie:admin})).json();assert.deepEqual(listed.jobs.map(item=>item.id),[job.id]);const fetched=await api(env,`/api/jobs/${job.id}/pdf`,{cookie:admin});assert.deepEqual(new Uint8Array(await fetched.arrayBuffer()),bytes);assert.equal(db.raw.prepare('SELECT purged FROM jobs WHERE id=?').get(job.id).purged,0);
+ }finally{db.close();}
+});
+test('replacement and print preparation cannot reserve or destroy the wrong current file',async()=>{
+ const{db,env}=await fixture();try{const admin=await login(env),operator=(await pair(env,admin)).cookie;const first=(await(await upload(env,admin,await pdf('stale-current-before-claim'))).json()).job,newBytes=await pdf('new-current-wins-race');const original=db.batch.bind(db);let swapped=false,newId;
+  db.batch=async statements=>{if(!swapped&&statements[0]?.sql.startsWith('INSERT INTO print_requests')){swapped=true;const response=await upload(env,admin,newBytes);assert.equal(response.status,201);newId=(await response.json()).job.id;}return original(statements);};
+  const stale=await api(env,'/api/print/prepare',{method:'POST',cookie:operator,json:{jobIds:[first.id]}});assert.equal(stale.status,409);assert.equal((await stale.json()).code,'file_replaced');assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM print_requests').get().n,0);
+  const current=await(await api(env,'/api/jobs',{cookie:operator})).json();assert.deepEqual(current.jobs.map(job=>job.id),[newId]);
+  const active=await api(env,'/api/print/prepare',{method:'POST',cookie:operator,json:{jobIds:[newId]}});assert.equal(active.status,200);const blocked=await upload(env,admin,await pdf('replacement-during-active-print'));assert.equal(blocked.status,409);assert.equal(db.raw.prepare('SELECT value FROM settings WHERE key=?').get('current_job_id').value,newId);assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM pdf_chunks WHERE job_id=?').get(newId).n,1);
  }finally{db.close();}
 });

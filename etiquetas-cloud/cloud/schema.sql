@@ -22,6 +22,15 @@ CREATE INDEX IF NOT EXISTS attempts_status_request ON attempts(status,request_id
 CREATE TRIGGER IF NOT EXISTS limit_private_pdf_storage BEFORE INSERT ON jobs
  WHEN NEW.purged=0 AND COALESCE((SELECT SUM(bytes) FROM jobs WHERE purged=0),0)+NEW.bytes>314572800
  BEGIN SELECT RAISE(ABORT,'storage_capacity'); END;
+CREATE TRIGGER IF NOT EXISTS limit_restored_pdf_storage BEFORE UPDATE OF bytes,purged ON jobs
+ WHEN NEW.purged=0 AND COALESCE((SELECT SUM(bytes) FROM jobs WHERE purged=0 AND id!=NEW.id),0)+NEW.bytes>314572800
+ BEGIN SELECT RAISE(ABORT,'storage_capacity'); END;
 CREATE TRIGGER IF NOT EXISTS prevent_pair_during_print BEFORE INSERT ON devices
  WHEN EXISTS(SELECT 1 FROM print_requests WHERE status='printing')
+ BEGIN SELECT RAISE(ABORT,'print_in_progress'); END;
+CREATE TRIGGER IF NOT EXISTS prevent_current_insert_during_print BEFORE INSERT ON settings
+ WHEN NEW.key='current_job_id' AND EXISTS(SELECT 1 FROM print_requests WHERE status='printing')
+ BEGIN SELECT RAISE(ABORT,'print_in_progress'); END;
+CREATE TRIGGER IF NOT EXISTS prevent_current_change_during_print BEFORE UPDATE OF value ON settings
+ WHEN NEW.key='current_job_id' AND NEW.value IS NOT OLD.value AND EXISTS(SELECT 1 FROM print_requests WHERE status='printing')
  BEGIN SELECT RAISE(ABORT,'print_in_progress'); END;
