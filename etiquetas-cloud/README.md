@@ -12,6 +12,13 @@ arquivo. Os dados ficam no servidor; a operação não usa pasta compartilhada
 nem servidor no computador.
 As telas consultam novas informações a cada 30 segundos enquanto estão abertas.
 
+Para abrir a tela automaticamente no computador da DURVEX, crie um atalho para
+o endereço da tela de impressão na pasta aberta por `shell:startup`. A configuração
+opcional disponível em `/Configurar-atalho-impressao.ps1` cria o atalho ETIQUETAS OSMIR
+na área de trabalho e na pasta Inicializar do usuário. Isso é feito uma vez
+nesse computador; a tela abre depois de entrar no Windows. A preparação não
+imprime, não modifica o driver e não configura entrada automática na conta.
+
 ## Manutenção do código
 
 Use Node.js 24 ou mais recente. A operação da DURVEX usa somente o site;

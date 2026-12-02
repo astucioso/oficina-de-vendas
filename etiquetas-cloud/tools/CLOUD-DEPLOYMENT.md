@@ -45,7 +45,9 @@ o modo publicado é `DURVEX_CLOUD_MODE=true`, com transporte pela API.
 3. Para imprimir com um único botão sem confirmar a janela do navegador,
    execute o helper opcional `Configurar-atalho-impressao.ps1`, baixado do próprio
    site. Ele cria o atalho `ETIQUETAS OSMIR` com um perfil separado do Chrome e
-   o argumento `--kiosk-printing`. Não instala programas nem altera o driver.
+   o argumento `--kiosk-printing`. O mesmo atalho fica na pasta Inicializar do
+   usuário, para abrir automaticamente depois de entrar no Windows. Não instala
+   programas nem altera o driver.
 4. Nesse computador, confirme a Knup como impressora padrão e o papel de
    100 × 150 mm. Faça o primeiro teste com uma etiqueta sintética, sem pedido.
 5. Confirme fisicamente tamanho, orientação, ausência de cortes e leitura do
@@ -54,6 +56,19 @@ o modo publicado é `DURVEX_CLOUD_MODE=true`, com transporte pela API.
 O acesso do operador é lembrado por cookie. Limpar os dados do navegador,
 trocar de perfil ou vencer a sessão exige gerar outro código. Se houver um
 computador já conectado, a central exige confirmar sua substituição.
+
+### Abertura automática no Windows
+
+Execute a configuração no computador da DURVEX, usando a conta do Windows que
+eles utilizam. A pasta de inicialização é a do usuário atual, sem privilégio de
+administrador e sem configuração de entrada automática. O navegador abre a
+tela depois que o Windows entra nessa conta, mantendo o perfil dedicado.
+
+Abra a pasta por `Windows + R` → `shell:startup`. Se o atalho ETIQUETAS OSMIR já
+estiver pronto, copie-o para ela. Caso contrário, use Novo → Atalho e informe
+o endereço HTTPS da tela de impressão. Essa preparação manual não depende de
+execução de scripts. Para desativar, remova somente
+esse atalho da pasta Inicializar; mantenha o perfil e o atalho da área de trabalho.
 
 ## Uso diário
 
