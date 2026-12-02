@@ -40,7 +40,7 @@ async function loadStation(printImplementation = () => {}, { cloudMode = false, 
     document: { hidden: false, getElementById(id) { assert.ok(elements.has(id), `Missing station element #${id}`); return elements.get(id); }, createElement() { return new Element(); }, addEventListener() {} },
     window: { DURVEX_CLOUD_MODE: cloudMode, fetch: async () => { throw new Error('Unexpected direct station fetch'); }, DurvexCloudStore: FakeCloudStore, crypto: webcrypto, PDFLib, showDirectoryPicker: async () => { cloudCalls.push('folder-picker'); return { name: 'DURVEX' }; }, isSecureContext: true, confirm() { return true; }, addEventListener() {}, btoa(value) { return Buffer.from(value, 'binary').toString('base64'); }, printJS: printImplementation },
   });
-  const modified = source.replace(/  initialize\(\);\s*\}\)\(\);\s*$/, '  globalThis.__test={state,mergePrepared,printAll,refresh,retryLast,render,readyJobs};globalThis.__done=initialize();\n})();');
+  const modified = source.replace(/  initialize\(\);\s*\}\)\(\);\s*$/, '  globalThis.__test={state,mergePrepared,printAll,printJob,refresh,retryLast,render,readyJobs};globalThis.__done=initialize();\n})();');
   assert.notEqual(modified, source);
   vm.runInContext(modified, context, { filename: 'station.js' });
   await context.__done;
@@ -226,4 +226,156 @@ test('operator cloud mode does not offer an unauthorized requeue action', async 
   assert.equal(elements.get('retry-last').hidden, true);
   await api.retryLast();
   assert.equal(api.state.lastPrepared, prepared);
+});
+
+test('requested files remain visible with an absolute deadline and a manual reprint button', async () => {
+  const { api, elements } = await loadStation(() => {}, { cloudMode: true, cloudAuthenticated: true, now: '2026-12-01T12:00:00.000Z' });
+  api.state.jobs = [
+    { id: 'finished', title: 'Arquivo anterior', status: 'print_requested', dueAt: '2026-12-02T16:00:00.000Z', purged: 0 },
+    { id: 'new', title: 'Arquivo novo', status: 'pending', dueAt: '2026-12-03T16:00:00.000Z', purged: 0 },
+    { id: 'deleted', title: 'Removido', status: 'print_requested', dueAt: '2026-12-02T16:00:00.000Z', purged: 1 },
+    { id: 'cancelled', title: 'Cancelado', status: 'cancelled', dueAt: '2026-12-02T16:00:00.000Z', purged: 0 },
+  ];
+  api.render();
+  assert.equal(elements.get('queue-details').hidden, false);
+  assert.ok(!html.includes('<details id="queue-details"'), 'Files and dates cannot be collapsed');
+  const cards = elements.get('file-list').children;
+  assert.equal(cards.length, 2);
+  assert.equal(cards[0].children[0].children[0].textContent, 'Arquivo novo');
+  assert.equal(cards[0].children[1].textContent, 'IMPRIMIR');
+  assert.equal(cards[1].children[0].children[1].textContent, 'Prazo de postagem: 02/12/2026 (amanhã) até 13:00');
+  assert.equal(cards[1].children[0].children[2].textContent, 'Impressão já solicitada');
+  assert.equal(cards[1].children[1].textContent, 'REIMPRIMIR');
+  api.state.jobs = [api.state.jobs[0]];
+  api.render();
+  assert.equal(elements.get('count').textContent, 1);
+  assert.equal(elements.get('count-label').textContent, 'arquivo disponível para reimprimir');
+  assert.equal(elements.get('queue-details').hidden, false);
+  assert.equal(elements.get('file-list').children.length, 1);
+  assert.equal(elements.get('print-all').disabled, true);
+  assert.equal(elements.get('print-all').hidden, true);
+  assert.equal(elements.get('print-hint').hidden, true);
+  assert.equal(elements.get('next-step').hidden, true);
+  assert.match(elements.get('instruction').textContent, /Escolha o arquivo abaixo e aperte REIMPRIMIR/);
+});
+
+test('every manual repeat identifies reprinting before PrintJS, uses explicit selection, and blocks double clicks', async () => {
+  let printingOptions, printCalls = 0;
+  const loaded = await loadStation(options => {
+    printCalls += 1; printingOptions = options;
+    assert.equal(loaded.elements.get('reprint-notice').hidden, false);
+    assert.match(loaded.elements.get('reprint-file').textContent, /Arquivo anterior/);
+    assert.equal(loaded.elements.get('primary-label').textContent, 'PREPARANDO REIMPRESSÃO…');
+    assert.match(loaded.elements.get('instruction').textContent, /Preparando reimpressão/);
+    assert.ok(loaded.elements.get('file-list').children.every(card => card.children[1]?.disabled !== false));
+  }, { cloudMode: true, cloudAuthenticated: true });
+  const { api, elements } = loaded;
+  const prepared = await preparedBatch(); prepared.jobs = [prepared.jobs[0]];
+  prepared.jobs[0].title = 'Arquivo anterior';
+  const requests = [], attempts = [];
+  let jobs = [{ ...prepared.jobs[0], status: 'print_requested', purged: 0 }];
+  api.state.jobs = jobs;
+  api.state.store = {
+    async browserHeartbeat() {}, async listJobs() { return { jobs }; },
+    async prepareBrowserPrint(options) {
+      requests.push(JSON.parse(JSON.stringify(options)));
+      const attempt = `manual-attempt-${requests.length}`; attempts.push(attempt);
+      return { ...prepared, requestId: `request-${requests.length}`, jobs: [{ ...prepared.jobs[0], attemptId: attempt }] };
+    },
+    async finishBrowserPrints(value, result) { jobs = [{ ...jobs[0], status: result.status, attemptId: value.jobs[0].attemptId }]; return { jobs }; },
+  };
+  for (let repeat = 0; repeat < 3; repeat++) {
+    api.render();
+    const first = api.printJob('job-0');
+    const doubleClick = api.printJob('job-0');
+    await Promise.all([first, doubleClick]);
+    assert.equal(printCalls, repeat + 1);
+    printingOptions.onLoadingEnd();
+    await settle();
+    assert.equal(elements.get('result-title').textContent, 'Reimpressão solicitada ao navegador.');
+    assert.equal(elements.get('reprint-notice').hidden, false);
+    assert.equal(elements.get('file-list').children[0].children[1].textContent, 'REIMPRIMIR');
+    assert.equal(api.state.busy, false);
+  }
+  assert.deepEqual(requests, Array.from({ length: 3 }, () => ({ jobIds: ['job-0'], reprint: true })));
+  assert.equal(new Set(attempts).size, 3);
+  await api.printAll();
+  assert.equal(requests.length, 3, 'The big button must never repeat old files');
+  assert.match(html, /Você está reimprimindo este arquivo/);
+});
+
+test('a new file prints individually without the reprint flag or a reprint notice', async () => {
+  const { api, elements } = await loadStation(options => options.onLoadingEnd(), { cloudMode: true, cloudAuthenticated: true });
+  const prepared = await preparedBatch(); const calls = connectMock(api, prepared); const selections = [];
+  api.state.store.prepareBrowserPrint = async options => { selections.push(JSON.parse(JSON.stringify(options))); return { ...prepared, jobs: [prepared.jobs[1]] }; };
+  await api.printJob('job-1'); await settle();
+  assert.deepEqual(selections, [{ jobIds: ['job-1'] }]);
+  assert.equal(elements.get('reprint-notice').hidden, true);
+  assert.deepEqual(calls, ['print_requested']);
+});
+
+test('multiple previous files are offered for reprinting without a false empty-queue message', async () => {
+  const { api, elements } = await loadStation(() => {}, { cloudMode: true, cloudAuthenticated: true });
+  api.state.jobs = ['print_requested', 'uncertain', 'failed'].map((status, index) => ({ id: `previous-${index}`, title: `Arquivo ${index}`, status, dueAt: '2026-12-02T16:00:00.000Z', purged: 0 }));
+  api.render();
+  assert.equal(elements.get('count').textContent, 3);
+  assert.equal(elements.get('count-label').textContent, 'arquivos disponíveis para reimprimir');
+  assert.equal(elements.get('print-all').hidden, true);
+  assert.equal(elements.get('file-list').children.length, 3);
+  assert.ok(elements.get('file-list').children.every(card => card.children[1].textContent === 'REIMPRIMIR'));
+  api.state.jobs.push({ id: 'new', title: 'Novo arquivo', status: 'pending', dueAt: '2026-12-03T16:00:00.000Z', purged: 0 });
+  api.render();
+  assert.equal(elements.get('count').textContent, 1);
+  assert.equal(elements.get('count-label').textContent, 'arquivo novo para imprimir');
+  assert.equal(elements.get('print-all').hidden, false);
+  assert.equal(elements.get('print-hint').hidden, false);
+});
+
+test('a pending file with print history remains a manual reprint and cannot enter the new-file batch', async () => {
+  let printCalls = 0;
+  const loaded = await loadStation(options => {
+    printCalls++;
+    assert.equal(loaded.elements.get('reprint-notice').hidden, false);
+    assert.match(loaded.elements.get('instruction').textContent, /Preparando reimpressão/);
+    options.onLoadingEnd();
+  }, { cloudMode: true, cloudAuthenticated: true, now: '2026-12-01T12:00:00.000Z' });
+  const { api, elements } = loaded;
+  const prepared = await preparedBatch(); prepared.jobs = [{ ...prepared.jobs[0], hasPrintHistory: true, dueAt: '2026-12-02T16:00:00.000Z' }];
+  connectMock(api, prepared);
+  const selections = [];
+  api.state.store.prepareBrowserPrint = async options => { selections.push(JSON.parse(JSON.stringify(options))); return prepared; };
+  api.render();
+  assert.equal(api.readyJobs().length, 0);
+  assert.equal(elements.get('count').textContent, 1);
+  assert.equal(elements.get('count-label').textContent, 'arquivo disponível para reimprimir');
+  assert.equal(elements.get('print-all').hidden, true);
+  assert.equal(elements.get('main-title').hidden, true, 'The date and reprint card take priority over the large introductory heading');
+  const card = elements.get('file-list').children[0];
+  assert.equal(card.children[1].textContent, 'REIMPRIMIR');
+  assert.equal(card.children[0].children[1].textContent, 'Prazo de postagem: 02/12/2026 (amanhã) até 13:00');
+  assert.match(card.children[0].children[2].textContent, /Tentativa anterior/);
+  await api.printAll();
+  assert.equal(selections.length, 0);
+  await api.printJob('job-0'); await settle();
+  assert.deepEqual(selections, [{ jobIds: ['job-0'], reprint: true }]);
+  assert.equal(printCalls, 1);
+  assert.equal(elements.get('result-title').textContent, 'Reimpressão solicitada ao navegador.');
+});
+
+test('a mixed queue sends explicit new-only identifiers even when an old attempt is pending again', async () => {
+  const { api, elements } = await loadStation(options => options.onLoadingEnd(), { cloudMode: true, cloudAuthenticated: true });
+  const prepared = await preparedBatch();
+  prepared.jobs[0].hasPrintHistory = true;
+  prepared.jobs[1].hasPrintHistory = false;
+  connectMock(api, prepared);
+  const selections = [];
+  api.state.store.prepareBrowserPrint = async options => { selections.push(JSON.parse(JSON.stringify(options))); return { ...prepared, jobs: [prepared.jobs[1]] }; };
+  api.render();
+  assert.equal(elements.get('count').textContent, 1);
+  assert.equal(elements.get('print-all').hidden, false);
+  assert.equal(elements.get('file-list').children[0].children[1].textContent, 'IMPRIMIR');
+  assert.equal(elements.get('file-list').children[1].children[1].textContent, 'REIMPRIMIR');
+  await api.printAll(); await settle();
+  assert.deepEqual(selections, [{ jobIds: ['job-1'] }]);
+  assert.equal(elements.get('reprint-notice').hidden, true);
 });

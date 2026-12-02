@@ -78,6 +78,7 @@ try {
   assert.equal(uploaded.response.status, 201, JSON.stringify(uploaded.json));
   const job = uploaded.json.job;
   assert.equal(job.pages, 1);
+  assert.equal(job.hasPrintHistory, false);
   assert.equal((await api('/api/jobs', { method: 'POST', cookie: admin, headers: uploadHeaders, body: fixture })).response.status, 409);
   assert.equal((await api('/api/jobs/' + job.id + '/pdf')).response.status, 401);
   checked('Synthetic PDF uploads retain page count and reject duplicate hashes; anonymous PDF access is blocked.');
@@ -121,15 +122,84 @@ try {
   assert.equal((await api('/api/jobs/' + job.id + '/requeue', { cookie: admin, json: {} })).response.status, 409);
   const requeued = await api('/api/jobs/' + job.id + '/requeue', { cookie: admin, json: { confirmReprint: true } });
   assert.equal(requeued.response.status, 200);
+  assert.equal(requeued.json.job.status, 'pending');
+  assert.equal(requeued.json.job.hasPrintHistory, true);
   assert.notEqual(requeued.json.job.attemptId, job.attemptId);
-  const activeAgain = await api('/api/print/prepare', { cookie: operator, json: {} });
+  const pendingHistory = (await api('/api/jobs', { cookie: operator })).json.jobs.find(value => value.id === job.id);
+  assert.equal(pendingHistory.status, 'pending');
+  assert.equal(pendingHistory.hasPrintHistory, true);
+  assert.equal((await api('/api/print/prepare', { cookie: operator, json: {} })).json.jobs.length, 0);
+  assert.equal((await api('/api/print/prepare', { cookie: operator, json: { jobIds: [job.id] } })).response.status, 409);
+  const freshBytes = Buffer.concat([fixture, Buffer.from('\n% SECOND SYNTHETIC LABEL - NO CUSTOMER\n')]);
+  const freshUpload = await api('/api/jobs', { method: 'POST', cookie: admin, headers: { ...uploadHeaders, 'X-Title': encodeURIComponent('NOVO TESTE — não imprimir') }, body: freshBytes });
+  assert.equal(freshUpload.response.status, 201);
+  assert.equal(freshUpload.json.job.hasPrintHistory, false);
+  const mixedDefault = await api('/api/print/prepare', { cookie: operator, json: {} });
+  assert.equal(mixedDefault.response.status, 200);
+  assert.deepEqual(mixedDefault.json.jobs.map(value => value.id), [freshUpload.json.job.id]);
+  assert.equal(sqlite.prepare('SELECT status FROM jobs WHERE id=?').get(job.id).status, 'pending');
+  assert.equal((await api('/api/print/finish', { cookie: operator, json: { requestId: mixedDefault.json.requestId, status: 'print_requested' } })).response.status, 200);
+  const alreadyUsedAttemptIds = sqlite.prepare('SELECT id FROM attempts WHERE job_id=?').all(job.id).map(value => value.id);
+  const competingPendingCopies = await Promise.all([api('/api/print/prepare', { cookie: operator, json: { jobIds: [job.id], reprint: true } }), api('/api/print/prepare', { cookie: operator, json: { jobIds: [job.id], reprint: true } })]);
+  assert.deepEqual(competingPendingCopies.map(value => value.response.status).sort(), [200, 409]);
+  const activeAgain = competingPendingCopies.find(value => value.response.status === 200);
   assert.equal(activeAgain.response.status, 200);
+  assert.equal(activeAgain.json.jobs[0].hasPrintHistory, true);
+  assert.notEqual(activeAgain.json.jobs[0].attemptId, requeued.json.job.attemptId);
+  assert(!alreadyUsedAttemptIds.includes(activeAgain.json.jobs[0].attemptId));
+  assert.equal((await api('/api/jobs/' + job.id + '/pdf?requestId=' + activeAgain.json.requestId + '&attemptId=' + requeued.json.job.attemptId, { cookie: operator })).response.status, 403);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM attempts WHERE job_id=?').get(job.id).count, alreadyUsedAttemptIds.length + 1);
+  checked('A printed file reset to pending keeps persistent print history, stays outside default batches and requires explicit reprint with an unused attempt ID.');
   sqlite.prepare('UPDATE print_requests SET lease_until=? WHERE id=?').run('2000-01-01T00:00:00.000Z', activeAgain.json.requestId);
   const afterTimeout = await api('/api/jobs', { cookie: operator });
   assert.equal(afterTimeout.json.jobs.find(value => value.id === job.id).status, 'uncertain');
   assert.equal((await api('/api/print/prepare', { cookie: operator, json: {} })).json.jobs.length, 0);
   assert.equal((await api('/api/print/finish', { cookie: operator, json: { requestId: activeAgain.json.requestId, status: 'print_requested' } })).response.status, 409);
-  checked('Reprints require administrator confirmation; expired claims become uncertain and remain blocked.');
+  checked('Queue reset stays administrator-only; expired claims become uncertain and never retry automatically.');
+
+  assert.equal((await api('/api/print/prepare', { cookie: operator, json: { reprint: true } })).response.status, 400);
+  assert.equal((await api('/api/print/prepare', { json: { jobIds: [job.id], reprint: true } })).response.status, 401);
+  const preservedAttempts = sqlite.prepare('SELECT * FROM attempts WHERE job_id=? ORDER BY started_at,id').all(job.id).map(value => ({ ...value }));
+  const manualCopies = await Promise.all([api('/api/print/prepare', { cookie: operator, json: { jobIds: [job.id], reprint: true } }), api('/api/print/prepare', { cookie: operator, json: { jobIds: [job.id], reprint: true } })]);
+  assert.deepEqual(manualCopies.map(value => value.response.status).sort(), [200, 409]);
+  const manual = manualCopies.find(value => value.response.status === 200).json;
+  assert.notEqual(manual.requestId, activeAgain.json.requestId);
+  assert.notEqual(manual.jobs[0].attemptId, requeued.json.job.attemptId);
+  assert.equal(manual.jobs[0].id, job.id);
+  assert.equal(manual.jobs[0].sha256, job.sha256);
+  assert.equal(manual.jobs[0].createdAt, job.createdAt);
+  assert.equal(manual.jobs[0].dueAt, job.dueAt);
+  for (const oldAttempt of preservedAttempts) assert.deepEqual({ ...sqlite.prepare('SELECT * FROM attempts WHERE id=?').get(oldAttempt.id) }, oldAttempt);
+  // A delayed duplicate acknowledgment from the first print must not finish
+  // the freshly claimed copy. A no-op idempotent reply or explicit 409 is valid.
+  const staleAck = await api('/api/print/finish', { cookie: operator, json: { requestId: prepared.requestId, status: 'print_requested' } });
+  assert([200, 409].includes(staleAck.response.status));
+  const stillPrinting = sqlite.prepare('SELECT status,request_id,attempt_id FROM jobs WHERE id=?').get(job.id);
+  assert.equal(stillPrinting.status, 'printing');
+  assert.equal(stillPrinting.request_id, manual.requestId);
+  assert.equal(stillPrinting.attempt_id, manual.jobs[0].attemptId);
+  assert.equal(sqlite.prepare('SELECT status FROM attempts WHERE id=?').get(stillPrinting.attempt_id).status, 'printing');
+  assert.equal((await api('/api/print/finish', { cookie: operator, json: { requestId: manual.requestId, status: 'print_requested' } })).response.status, 200);
+  for (let copy = 0; copy < 3; copy++) {
+    assert.equal((await api('/api/print/prepare', { cookie: operator, json: {} })).json.jobs.length, 0);
+    const next = await api('/api/print/prepare', { cookie: operator, json: { jobIds: [job.id], reprint: true } });
+    assert.equal(next.response.status, 200, JSON.stringify(next.json));
+    assert.equal((await api('/api/print/finish', { cookie: operator, json: { requestId: next.json.requestId, status: 'print_requested' } })).response.status, 200);
+  }
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM attempts WHERE job_id=?').get(job.id).count, preservedAttempts.length + 4);
+  assert.equal((await api('/api/print/prepare', { cookie: operator, json: {} })).json.jobs.length, 0);
+  for (const oldAttempt of preservedAttempts) assert.deepEqual({ ...sqlite.prepare('SELECT * FROM attempts WHERE id=?').get(oldAttempt.id) }, oldAttempt);
+  checked('Explicit operator reprints create fresh attempts, preserve file dates and history, block competing copies and ignore stale acknowledgments without automatic repeats.');
+
+  sqlite.prepare('UPDATE jobs SET updated_at=? WHERE id=?').run('2000-01-01T00:00:00.000Z', job.id);
+  await worker.scheduled({}, env);
+  assert.equal(sqlite.prepare('SELECT purged FROM jobs WHERE id=?').get(job.id).purged, 0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM pdf_chunks WHERE job_id=?').get(job.id).count, 1);
+  await worker.scheduled({}, { ...env, PDF_RETENTION_DAYS: '7' });
+  assert.equal(sqlite.prepare('SELECT purged FROM jobs WHERE id=?').get(job.id).purged, 1);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM pdf_chunks WHERE job_id=?').get(job.id).count, 0);
+  assert([409, 410].includes((await api('/api/print/prepare', { cookie: operator, json: { jobIds: [job.id], reprint: true } })).response.status));
+  checked('Scheduled maintenance preserves old PDFs by default; deletion happens only with explicit retention and prevents later reprinting.');
 
   delete env.ADMIN_PASSWORD;
   env.SETUP_TOKEN = randomBytes(32).toString('hex');

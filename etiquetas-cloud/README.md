@@ -6,7 +6,7 @@ Aplicação hospedada em Cloudflare Workers, com fila e PDFs privados no D1.
 - Impressão: https://durvex-etiquetas.kanekihugo546476.workers.dev/imprimir/
 
 O administrador envia os PDFs pelo navegador. O operador conecta o computador
-com um código de uso único e usa o botão IMPRIMIR TUDO. Os arquivos ficam no
+com um código de uso único e imprime os arquivos novos. Os arquivos ficam no
 servidor; a operação não usa pasta compartilhada nem servidor no computador.
 As telas consultam novas informações a cada 30 segundos enquanto estão abertas.
 
@@ -40,12 +40,15 @@ valida o tamanho das páginas e usa SHA-256 para conferir os downloads. Uma trav
 no D1 impede duas solicitações de impressão simultâneas da mesma fila.
 
 O navegador registra uma impressão solicitada. A equipe confere fisicamente a
-saída das etiquetas e a postagem dos pacotes. Tentativas interrompidas exigem
-revisão do administrador antes de repetir.
+saída das etiquetas e a postagem dos pacotes. Cada arquivo permanece visível
+com a data de postagem e permite novas cópias pelo botão REIMPRIMIR. Não há
+limite de repetições manuais. Cada repetição cria uma tentativa nova no
+histórico; os arquivos anteriores não são incluídos automaticamente nos novos.
 
-Há espaço para 300 MiB de PDFs. Fontes finalizadas são removidas após 30 dias,
-mantendo o histórico; pendências e tentativas incertas são preservadas. Não
-altere a retenção nem apague dados reais para executar testes de manutenção.
+Há espaço para 300 MiB de PDFs. Por padrão, os PDFs permanecem guardados até
+arquivamento manual, sem exclusão automática por idade. Uma política de
+retenção só é aplicada quando configurada expressamente. Não apague dados
+reais para executar testes de manutenção.
 
 O fluxo de API foi verificado por HTTPS com um PDF sintético de mais de 3 MiB,
 armazenamento em sete partes, pareamento, sessão, concorrência e integridade.

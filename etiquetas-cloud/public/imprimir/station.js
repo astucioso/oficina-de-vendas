@@ -6,7 +6,7 @@
   const isCloud = window.DURVEX_CLOUD_MODE !== false;
   const MAX_BATCH_BYTES = 40 * 1024 * 1024;
   const MAX_BATCH_PAGES = 500;
-  const state = { handle: null, store: null, jobs: [], busy: false, connecting: false, timer: null, lastHeartbeat: 0, lastPrepared: null };
+  const state = { handle: null, store: null, jobs: [], busy: false, connecting: false, timer: null, lastHeartbeat: 0, lastPrepared: null, reprinting: null };
 
   function brazilDay(value = new Date()) {
     const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(value)).map(part => [part.type, part.value]));
@@ -21,7 +21,29 @@
     if (day === brazilDay(tomorrow)) return 'amanhã';
     return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(value));
   }
-  function readyJobs() { return state.jobs.filter(job => job.status === 'pending').sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt)); }
+  function hasHistory(job) { return job.hasPrintHistory === true || ['print_requested', 'failed', 'uncertain', 'submitted'].includes(job.status); }
+  function isNewJob(job) { return job.status === 'pending' && !hasHistory(job) && !job.purged; }
+  function readyJobs() { return state.jobs.filter(isNewJob).sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt)); }
+  function absoluteDay(value) { return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(value)); }
+  function fileDeadline(value) { const absolute = absoluteDay(value), relative = deadlineDay(value); return `${absolute}${relative !== absolute ? ` (${relative})` : ''} até ${clock(value)}`; }
+  function renderFiles() {
+    const jobs = state.jobs.filter(job => !job.purged && ['pending', 'printing', 'print_requested', 'failed', 'uncertain', 'submitted'].includes(job.status)).sort((a, b) => Number(!isNewJob(a)) - Number(!isNewJob(b)) || (isNewJob(a) ? new Date(a.dueAt) - new Date(b.dueAt) : new Date(b.dueAt) - new Date(a.dueAt)));
+    $('queue-details').hidden = !state.store || !jobs.length;
+    $('file-list').replaceChildren();
+    const labels = { pending: 'Novo · aguardando impressão', printing: 'Solicitação em andamento', print_requested: 'Impressão já solicitada', submitted: 'Envio à fila já solicitado', failed: 'Tentativa anterior com erro', uncertain: 'Confira a tentativa anterior' };
+    for (const job of jobs) {
+      const item = document.createElement('li'); item.className = 'file-card';
+      const information = document.createElement('div'); information.className = 'file-information';
+      const title = document.createElement('h3'); title.textContent = job.title || job.filename || 'Etiquetas'; information.appendChild(title);
+      const date = document.createElement('p'); date.className = 'file-date'; date.textContent = `Prazo de postagem: ${fileDeadline(job.dueAt)}`; information.appendChild(date);
+      const status = document.createElement('span'); status.className = `file-status status-${job.status}`; status.textContent = job.status === 'pending' && hasHistory(job) ? 'Tentativa anterior registrada · reimpressão' : labels[job.status]; information.appendChild(status);
+      item.appendChild(information);
+      if (job.status === 'pending' || isCloud && ['print_requested', 'failed', 'uncertain'].includes(job.status)) {
+        const action = document.createElement('button'); action.type = 'button'; action.className = !hasHistory(job) ? 'file-print' : 'file-print file-reprint'; action.textContent = !hasHistory(job) ? 'IMPRIMIR' : 'REIMPRIMIR'; action.disabled = state.busy || state.connecting || !supported(); action.addEventListener('click', () => printJob(job.id)); item.appendChild(action);
+      }
+      $('file-list').appendChild(item);
+    }
+  }
   function supported() { return isCloud ? typeof window.fetch === 'function' && Boolean(window.crypto?.subtle) && window.isSecureContext !== false : typeof window.showDirectoryPicker === 'function' && window.isSecureContext !== false; }
   function setError(message, title = 'Não foi possível continuar.', kind = 'print') { $('error-title').textContent = title; $('error-detail').textContent = message; $('error').dataset.kind = kind; $('error').hidden = false; }
   function connection(text, offline = false) { $('connection-status').lastChild.textContent = text; $('connection-status').classList.toggle('offline', offline); }
@@ -45,13 +67,15 @@
 
   function render() {
     const ready = readyJobs();
-    $('count').textContent = ready.length;
-    $('count-label').textContent = ready.length === 1 ? 'arquivo pronto para imprimir' : 'arquivos prontos para imprimir';
+    const previous = state.jobs.filter(job => !job.purged && ['pending', 'print_requested', 'failed', 'uncertain'].includes(job.status) && hasHistory(job));
+    const onlyPrevious = Boolean(isCloud && state.store && !ready.length && previous.length);
+    $('main-title').hidden = onlyPrevious;
+    $('count').textContent = onlyPrevious ? previous.length : ready.length;
+    $('count-label').textContent = onlyPrevious ? (previous.length === 1 ? 'arquivo disponível para reimprimir' : 'arquivos disponíveis para reimprimir') : ready.length === 1 ? 'arquivo novo para imprimir' : 'arquivos novos para imprimir';
     $('file-count').hidden = !state.store;
-    $('next-step').hidden = !state.store;
-    $('queue-details').hidden = !ready.length;
-    $('file-list').replaceChildren();
-    for (const job of ready) { const li = document.createElement('li'); li.textContent = job.title || job.filename || 'Etiquetas'; $('file-list').appendChild(li); }
+    $('next-step').hidden = !state.store || onlyPrevious;
+    $('print-hint').hidden = onlyPrevious;
+    renderFiles();
     $('deadline').hidden = !ready.length;
     if (ready.length) {
       const late = new Date(ready[0].dueAt).getTime() < Date.now();
@@ -60,10 +84,10 @@
       $('deadline').classList.toggle('late', late);
     }
     $('print-all').classList.toggle('busy', state.busy);
-    $('print-all').hidden = isCloud && !state.store;
+    $('print-all').hidden = isCloud && !state.store || onlyPrevious;
     $('operator-connect').hidden = !isCloud || Boolean(state.store);
     $('print-all').disabled = state.busy || state.connecting || !supported() || Boolean(state.store && !ready.length);
-    if (state.busy) { $('primary-label').textContent = 'PREPARANDO IMPRESSÃO…'; return; }
+    if (state.busy) { $('primary-label').textContent = state.reprinting ? 'PREPARANDO REIMPRESSÃO…' : 'PREPARANDO IMPRESSÃO…'; if (state.reprinting) $('instruction').textContent = 'Preparando reimpressão… Você está solicitando outra cópia. Aguarde.'; return; }
     if (!supported()) {
       $('primary-label').textContent = 'USE CHROME OU EDGE';
       $('instruction').textContent = 'Abra esta página no Chrome ou Edge do computador ligado à impressora.';
@@ -81,8 +105,8 @@
       connection('Pasta ainda não conectada', true);
     } else {
       $('primary-label').textContent = ready.length ? 'IMPRIMIR TUDO' : 'NENHUM ARQUIVO NOVO';
-      $('instruction').textContent = ready.length ? 'Confira o papel na impressora e aperte o botão abaixo.' : isCloud ? 'Os próximos arquivos aparecem aqui quando forem enviados à central online.' : 'Os próximos arquivos aparecem aqui quando a pasta sincronizar.';
-      $('print-hint').textContent = directShortcut ? 'Aperte uma vez e aguarde. A impressão direta depende do atalho do Chrome configurado.' : 'Se o navegador abrir uma janela, confirme em “Imprimir”.';
+      $('instruction').textContent = ready.length ? 'O botão grande imprime somente os arquivos novos. Confira o papel na impressora.' : onlyPrevious ? 'Escolha o arquivo abaixo e aperte REIMPRIMIR para solicitar outra cópia.' : state.jobs.length ? 'Se precisar de outra cópia, use REIMPRIMIR no arquivo abaixo.' : isCloud ? 'Os próximos arquivos aparecem aqui quando forem enviados à central online.' : 'Os próximos arquivos aparecem aqui quando a pasta sincronizar.';
+      $('print-hint').textContent = directShortcut ? 'Aperte uma vez e aguarde. Arquivos anteriores só se repetem ao clicar em REIMPRIMIR.' : 'Se o navegador abrir uma janela, confirme em “Imprimir”. Arquivos anteriores só se repetem ao clicar em REIMPRIMIR.';
       connection(isCloud ? 'Conectado à central online' : `Pasta conectada · ${state.handle.name}`);
     }
     const reviewable = state.jobs.some(job => ['print_requested', 'uncertain', 'failed', 'submitted'].includes(job.status));
@@ -205,12 +229,26 @@
     return window.btoa(chunks.join(''));
   }
 
-  async function printAll() {
+  async function printAll() { const ready = readyJobs(); if (state.store && !ready.length) return; return printFiles(isCloud && state.store ? { jobIds: ready.map(job => job.id) } : {}); }
+
+  async function printJob(id) {
+    if (state.busy || state.connecting || !state.store) return;
+    const job = state.jobs.find(value => value.id === id && !value.purged);
+    if (!job || !['pending', 'print_requested', 'failed', 'uncertain'].includes(job.status)) return;
+    const repeating = hasHistory(job);
+    if (repeating && !isCloud) return;
+    return printFiles({ jobIds: [job.id], ...(repeating ? { reprint: true } : {}) }, repeating ? job : null);
+  }
+
+  async function printFiles(options = {}, repeatJob = null) {
     if (state.busy || state.connecting) return;
     if (!state.store) { if (!isCloud) return chooseFolder(false); return; }
     if (typeof window.printJS !== 'function') return setError('A impressão não carregou. Atualize esta página e tente novamente.');
     state.busy = true;
+    state.reprinting = repeatJob ? repeatJob.id : null;
     $('error').hidden = true; $('result').hidden = true;
+    $('reprint-notice').hidden = !repeatJob;
+    $('reprint-file').textContent = repeatJob ? `${repeatJob.title || repeatJob.filename || 'Etiquetas'} · ${fileDeadline(repeatJob.dueAt)}` : '';
     render();
     const store = state.store;
     let prepared;
@@ -224,7 +262,7 @@
         if (prepared?.jobs?.length) await store.finishBrowserPrints(prepared, { status, error: error ? String(error.message || error) : undefined });
         if (status === 'print_requested') {
           state.lastPrepared = prepared;
-          $('result-title').textContent = 'Impressão solicitada ao navegador.';
+          $('result-title').textContent = repeatJob ? 'Reimpressão solicitada ao navegador.' : 'Impressão solicitada ao navegador.';
           $('result-detail').textContent = 'Confira se as etiquetas saíram da Knup. O site não confirma a saída do papel nem a postagem dos pacotes.';
           $('result').hidden = false;
         } else setError(error?.message || String(error || 'Confira a janela de impressão e o papel antes de repetir.'), 'Confira esta impressão antes de repetir.');
@@ -237,7 +275,7 @@
       }
     };
     try {
-      prepared = await store.prepareBrowserPrint();
+      prepared = await store.prepareBrowserPrint(options);
       if (!prepared.jobs.length) { state.busy = false; await refresh(); render(); return; }
       const merged = await mergePrepared(prepared);
       const encoded = base64(merged.bytes);

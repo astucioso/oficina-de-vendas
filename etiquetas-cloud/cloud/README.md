@@ -17,10 +17,13 @@ O responsável cria uma senha de 12 a 256 caracteres no próprio site. O servido
 
 - Sessão da administração: cookie HttpOnly/Secure/SameSite=Strict, expiração em 8 horas.
 - Estação de impressão: código de seis números, uso único, expiração em 5 minutos. Depois do pareamento, cookie HttpOnly com validade de 180 dias. Conectar outro computador exige confirmação na administração e revoga as sessões anteriores de operador.
-- O operador vê a fila e imprime, mas não envia PDFs, cancela nem libera reimpressão. O responsável realiza essas ações na administração.
+- O operador vê os arquivos salvos e pode imprimir ou reimprimir manualmente o arquivo escolhido. O envio de PDFs, o cancelamento da fila e o arquivamento ficam na administração.
 - Uma solicitação ativa por fila é garantida por índice único no banco. O lote inteiro é reservado em uma transação antes dos downloads para impressão.
 - `print_requested` significa apenas solicitação ao navegador. O site não confirma saída de papel nem postagem física.
-- Solicitação abandonada por cinco minutos passa a `uncertain`. Não há repetição automática. A administração deve conferir o papel antes de criar outra tentativa.
+- Solicitação abandonada por cinco minutos passa a `uncertain`. Não há repetição automática. Depois de conferir o papel, o operador ou a administração pode escolher o arquivo e pedir outra impressão.
+- `POST /api/print/prepare` com `{ "jobIds": ["ID_DO_ARQUIVO"], "reprint": true }` cria uma nova tentativa para uma seleção explícita de arquivos `print_requested`, `failed` ou `uncertain`; arquivos pendentes também podem fazer parte da seleção. Cada tentativa concluída é preservada no histórico. Arquivos cancelados, arquivados ou já em impressão ficam bloqueados.
+- O botão principal continua preparando somente arquivos novos: a chamada sem `reprint:true` seleciona apenas `pending`. Reimpressão exige sempre uma lista explícita e não vazia, evitando repetição de todo o histórico por engano.
+- `hasPrintHistory` é calculado pelo histórico persistido de tentativas, independentemente da situação atual ou da data da última solicitação. Um arquivo devolvido a `pending` pela administração mantém esse marcador, fica fora do botão de arquivos novos e exige `reprint:true`. Toda chamada manual cria um identificador de tentativa novo, inclusive nesses arquivos pendentes com histórico.
 - Os PDFs mantêm os bytes originais; todos os uploads e downloads são conferidos por SHA-256. O leitor valida todas as páginas em 100 × 150 mm, sem escala e sem rotação.
 
 ## Limites e retenção
@@ -28,8 +31,9 @@ O responsável cria uma senha de 12 a 256 caracteres no próprio site. O servido
 - Até 20 MiB por PDF, 500 páginas por arquivo e 300 MiB de PDFs privados no banco.
 - Cada preparação aceita até 20 arquivos, 500 páginas e 40 MiB somados. Para vários pedidos, exporte um PDF do lote no marketplace.
 - O prazo informado é a data limite de postagem. Todo arquivo pendente fica disponível para imprimir imediatamente, inclusive quando o prazo é amanhã ou em outro dia futuro. Assim os pedidos podem ser separados e embalados com antecedência.
-- O cron remove as cópias PDF de arquivos `print_requested`, `cancelled` ou `failed` depois de 30 dias. O histórico de metadados continua disponível. Fontes `pending`, `printing` ou `uncertain` são preservadas.
-- `PDF_RETENTION_DAYS` pode ajustar a retenção entre 7 e 365 dias. A administração pode arquivar um PDF finalizado antes disso por `POST /api/jobs/:id/archive` com `{ "confirmDelete": true }`.
+- Os arquivos não expiram automaticamente por padrão. Continuam salvos para novas impressões manuais, respeitando o limite de armazenamento privado de 300 MiB. O histórico de tentativas e as datas originais são preservados.
+- A limpeza automática de PDFs só é ativada quando `PDF_RETENTION_DAYS` recebe explicitamente um número positivo. Quando ativada, ela remove cópias de arquivos `print_requested`, `cancelled` ou `failed` após o prazo informado; fontes pendentes, em impressão ou incertas são preservadas. Ausência da variável ou valor zero desativa essa limpeza.
+- A administração pode arquivar um PDF finalizado por `POST /api/jobs/:id/archive` com `{ "confirmDelete": true }`. Essa ação libera espaço e remove a disponibilidade daquele PDF para reimpressão, mantendo os metadados do histórico.
 - PDFLib valida documentos reais no Worker. PDFs grandes podem exigir mais CPU que a franquia gratuita de uma invocação; verifique a execução real no plano da conta. Os testes locais não medem a franquia do provedor.
 
 ## Verificação

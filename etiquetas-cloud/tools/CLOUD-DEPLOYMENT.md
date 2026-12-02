@@ -65,7 +65,15 @@ postagem dentro do prazo informado no marketplace.
 O sistema registra **impressão solicitada**, pois o navegador não consegue
 comprovar a saída física do papel. Não há repetição automática de tentativas
 que já começaram. Interrupções ficam como **incertas** após cinco minutos e
-exigem conferência antes de o administrador liberar outra tentativa.
+exigem conferência antes de solicitar outra tentativa.
+
+Os arquivos continuam disponíveis com suas datas na tela de impressão da DURVEX. Para
+obter outra cópia, use **REIMPRIMIR** no arquivo desejado. Não há limite de
+reimpressões manuais: cada clique autorizado gera uma nova tentativa e mantém
+o histórico das anteriores. Um arquivo encerrado não volta sozinho à fila de
+**IMPRIMIR TUDO**. Mesmo se ele for recolocado como pendente pela administração,
+o histórico de tentativa permanece e a madeireira usa **REIMPRIMIR** para pedir
+outra cópia. O botão geral imprime somente arquivos sem tentativa anterior.
 
 ## Limites e manutenção
 
@@ -76,10 +84,11 @@ exigem conferência antes de o administrador liberar outra tentativa.
 - Armazenamento privado: a API limita os PDFs mantidos a 300 MB. O administrador
   pode arquivar PDFs antigos fora da fila; o histórico permanece e o PDF
   arquivado deixa de estar disponível para reimpressão.
-- O agendamento de manutenção remove automaticamente os PDFs encerrados como
-  impressão solicitada, cancelados ou falhos após 30 dias, mantendo o histórico.
-  Ele não remove automaticamente arquivos pendentes, em impressão ou incertos.
-  O prazo pode ser configurado pelo responsável técnico em `PDF_RETENTION_DAYS`.
+- Por padrão, o agendamento de manutenção não apaga PDFs por idade. Eles ficam
+  disponíveis até arquivamento manual ou até uma política de retenção ser
+  configurada expressamente em `PDF_RETENTION_DAYS`. Essa política opcional não
+  apaga arquivos pendentes, em impressão ou incertos. O limite total de 300 MB
+  continua valendo; arquive conscientemente os PDFs que não precisa manter.
 - O plano Cloudflare e os limites reais de CPU, consultas e serialização devem
   ser conferidos durante a validação do deploy. Testes locais em SQLite não
   provam execução no runtime Cloudflare.
@@ -94,7 +103,7 @@ Referências primárias dos limites da hospedagem:
 `tools/check-cloud-api.mjs` executa o handler real contra SQLite em memória,
 usando apenas uma etiqueta sintética. Confere autenticação, origem, permissões,
 hash do PDF, duplicação, pareamento de uso único, claims concorrentes,
-finalização idempotente, confirmação para reimpressão e vencimento de tentativa.
+finalização idempotente, reimpressão manual explícita e vencimento de tentativa.
 Também testa a concorrência na configuração inicial da senha.
 
 Essa verificação não imprime, não acessa pedidos reais e não substitui o teste

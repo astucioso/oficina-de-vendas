@@ -27,7 +27,8 @@ async function verifyPassword(password,stored,fallback) {
 }
 const cookie = (token,ms) => `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${Math.floor(ms/1000)}`;
 const rows = value => value?.results || [];
-const toJob = row => ({id:row.id,title:row.title,filename:row.filename,bytes:row.bytes,pages:row.pages,sha256:row.sha256,dueAt:row.due_at,status:row.status,createdAt:row.created_at,updatedAt:row.updated_at,requestedAt:row.requested_at,attemptId:row.attempt_id,error:row.error,purged:Boolean(row.purged),printedAt:null,submittedAt:null});
+const JOBS_SELECT='SELECT j.*, EXISTS(SELECT 1 FROM attempts a WHERE a.job_id=j.id) AS has_print_history FROM jobs j';
+const toJob = row => ({id:row.id,title:row.title,filename:row.filename,bytes:row.bytes,pages:row.pages,sha256:row.sha256,dueAt:row.due_at,status:row.status,createdAt:row.created_at,updatedAt:row.updated_at,requestedAt:row.requested_at,attemptId:row.attempt_id,error:row.error,purged:Boolean(row.purged),hasPrintHistory:Boolean(row.has_print_history),printedAt:null,submittedAt:null});
 
 function response(value,status=200,extra={}) { return new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',...extra}}); }
 function decodeHeader(request,name,fallback='') { try { return decodeURIComponent(request.headers.get(name)||fallback).normalize('NFC'); } catch { fail(400,'O nome do arquivo não pôde ser lido.','invalid_header'); } }
@@ -65,7 +66,7 @@ async function session(request,db) {
  return row;
 }
 async function device(db) { const row=await db.prepare('SELECT * FROM devices WHERE active=1 ORDER BY created_at DESC LIMIT 1').first();return row?{id:row.id,name:row.name,lastSeenAt:row.last_seen_at,createdAt:row.created_at}:null; }
-async function listJobs(db) { return rows(await db.prepare('SELECT * FROM jobs ORDER BY created_at DESC LIMIT 1000').all()).map(toJob); }
+async function listJobs(db) { return rows(await db.prepare(JOBS_SELECT+' ORDER BY created_at DESC LIMIT 1000').all()).map(toJob); }
 function requireRole(current,role) { if(!current)fail(401,'Entre para continuar.','unauthenticated');if(role&&current.role!==role)fail(403,'Esta ação precisa da área de administração.','forbidden'); }
 const actor = current => current.role==='admin'?'admin':current.device_id;
 async function throttleKey(request,action) { const address=request.headers.get('CF-Connecting-IP')||'local';return digest(`${action}:${address}:${Math.floor(Date.now()/600000)}`); }
@@ -154,60 +155,71 @@ async function route(request,env) {
   if(!bytes.length)fail(400,'O PDF está vazio.','PDF_EMPTY');const pages=await inspectPdf(bytes),sha=await digest(bytes);if(await db.prepare('SELECT id FROM jobs WHERE sha256=?').bind(sha).first())fail(409,'Este PDF já foi enviado. Confira a fila antes de repetir.','duplicate_pdf');
   const id=crypto.randomUUID(),at=nowIso(),attempt=crypto.randomUUID(),statements=[db.prepare("INSERT INTO jobs(id,title,filename,bytes,pages,sha256,due_at,status,created_at,updated_at,attempt_id) VALUES(?,?,?,?,?,?,?,'pending',?,?,?)").bind(id,title,name,bytes.length,pages,sha,date,at,at,attempt)];
   for(let start=0,part=0;start<bytes.length;start+=CHUNK,part++)statements.push(db.prepare('INSERT INTO pdf_chunks(job_id,part,bytes) VALUES(?,?,?)').bind(id,part,bytes.buffer.slice(bytes.byteOffset+start,bytes.byteOffset+Math.min(start+CHUNK,bytes.length))));
-  await db.batch(statements);return response({job:toJob(await db.prepare('SELECT * FROM jobs WHERE id=?').bind(id).first())},201);
+  await db.batch(statements);return response({job:toJob(await db.prepare(JOBS_SELECT+' WHERE j.id=?').bind(id).first())},201);
  }
  const jobMatch=path.match(/^\/api\/jobs\/([0-9a-f-]{36})(?:\/(cancel|requeue|pdf|archive))?$/);
  if(jobMatch) {
-  const [,id,action]=jobMatch;if(!UUID.test(id))fail(404,'Arquivo não encontrado.','not_found');const job=await db.prepare('SELECT * FROM jobs WHERE id=?').bind(id).first();if(!job)fail(404,'Arquivo não encontrado.','not_found');
+  const [,id,action]=jobMatch;if(!UUID.test(id))fail(404,'Arquivo não encontrado.','not_found');const job=await db.prepare(JOBS_SELECT+' WHERE j.id=?').bind(id).first();if(!job)fail(404,'Arquivo não encontrado.','not_found');
   if(action==='pdf'&&request.method==='GET') {
    if(job.purged)fail(410,'Este PDF já foi arquivado.','pdf_archived');
    if(current.role!=='admin'){const requestId=url.searchParams.get('requestId'),attemptId=url.searchParams.get('attemptId');if(!UUID.test(requestId||'')||job.request_id!==requestId||job.attempt_id!==attemptId||job.status!=='printing'||!await db.prepare("SELECT id FROM print_requests WHERE id=? AND actor_id=? AND status='printing'").bind(requestId,actor(current)).first())fail(403,'Esta tentativa de impressão não está liberada.','attempt_mismatch');}
    const bytes=await loadPdf(db,job);return new Response(bytes,{headers:{'Content-Type':'application/pdf','Content-Length':String(bytes.length),'Content-Disposition':"inline; filename*=UTF-8''"+encodeURIComponent(job.filename),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','X-Content-SHA256':job.sha256}});
   }
   requireRole(current,'admin');const input=await readJson(request);if(request.method!=='POST')fail(405,'Ação não disponível.','method_not_allowed');const at=nowIso();
-  if(action==='cancel'){const updated=rows(await db.prepare("UPDATE jobs SET status='cancelled',updated_at=? WHERE id=? AND status='pending' RETURNING *").bind(at,id).all());if(!updated.length)fail(409,'Este arquivo já saiu da fila. Confira a impressão.','already_started');return response({job:toJob(updated[0])});}
+  if(action==='cancel'){const updated=rows(await db.prepare("UPDATE jobs SET status='cancelled',updated_at=? WHERE id=? AND status='pending' RETURNING *").bind(at,id).all());if(!updated.length)fail(409,'Este arquivo já saiu da fila. Confira a impressão.','already_started');return response({job:toJob({...updated[0],has_print_history:job.has_print_history})});}
   if(action==='requeue'){
    if(job.purged)fail(410,'O PDF foi arquivado e não pode ser reimpresso.','pdf_archived');if(!['cancelled','uncertain','print_requested','failed'].includes(job.status))fail(409,'Este arquivo já está na fila ou em impressão.','already_queued');if(['uncertain','print_requested'].includes(job.status)&&input.confirmReprint!==true)fail(409,'Confira o papel e confirme a reimpressão.','confirm_reprint_required');await loadPdf(db,job);
-   const updated=rows(await db.prepare("UPDATE jobs SET status='pending',updated_at=?,attempt_id=?,request_id=NULL,requested_at=NULL,error=NULL WHERE id=? AND attempt_id=? AND status=? AND purged=0 RETURNING *").bind(at,crypto.randomUUID(),id,job.attempt_id,job.status).all());if(!updated.length)fail(409,'A tentativa já mudou ou o PDF foi arquivado. Atualize a fila.','attempt_mismatch');return response({job:toJob(updated[0])});
+   const updated=rows(await db.prepare("UPDATE jobs SET status='pending',updated_at=?,attempt_id=?,request_id=NULL,requested_at=NULL,error=NULL WHERE id=? AND attempt_id=? AND status=? AND purged=0 RETURNING *").bind(at,crypto.randomUUID(),id,job.attempt_id,job.status).all());if(!updated.length)fail(409,'A tentativa já mudou ou o PDF foi arquivado. Atualize a fila.','attempt_mismatch');return response({job:toJob({...updated[0],has_print_history:job.has_print_history})});
   }
   if(action==='archive'){
    if(input.confirmDelete!==true)fail(409,'Confirme a remoção do PDF.','confirm_delete_required');if(['pending','printing'].includes(job.status))fail(409,'Retire o arquivo da fila antes de arquivar.','already_started');
    const archived=await db.batch([
     db.prepare("DELETE FROM pdf_chunks WHERE job_id=? AND EXISTS(SELECT 1 FROM jobs WHERE id=? AND attempt_id=? AND status=? AND status NOT IN ('pending','printing'))").bind(id,id,job.attempt_id,job.status),
     db.prepare("UPDATE jobs SET purged=1,updated_at=? WHERE id=? AND attempt_id=? AND status=? AND status NOT IN ('pending','printing') RETURNING *").bind(at,id,job.attempt_id,job.status)
-   ]);if(!rows(archived[1]).length)fail(409,'A fila mudou. Confira a tentativa antes de arquivar.','attempt_mismatch');return response({job:toJob(rows(archived[1])[0])});
+   ]);if(!rows(archived[1]).length)fail(409,'A fila mudou. Confira a tentativa antes de arquivar.','attempt_mismatch');return response({job:toJob({...rows(archived[1])[0],has_print_history:job.has_print_history})});
   }
  }
  if(path==='/api/print/prepare'&&request.method==='POST') {
   const input=await readJson(request);if(input.jobIds!==undefined&&(!Array.isArray(input.jobIds)||input.jobIds.length>20||input.jobIds.some(id=>!UUID.test(id))))fail(400,'Seleção de arquivos inválida.','invalid_job_ids');
+  if(input.reprint!==undefined&&typeof input.reprint!=='boolean')fail(400,'Informe corretamente a intenção de reimpressão.','invalid_reprint');
+  const manualReprint=input.reprint===true;
+  if(manualReprint&&(!Array.isArray(input.jobIds)||!input.jobIds.length))fail(400,'Escolha explicitamente os arquivos que deseja reimprimir.','explicit_reprint_selection_required');
   if(await db.prepare("SELECT id FROM print_requests WHERE status='printing'").first())fail(409,'Uma impressão já está sendo preparada. Aguarde e confira o papel.','printing_active');
   // due_at is the posting deadline, not a release date. Every pending file is
   // printable immediately so tomorrow's orders can be packed the day before.
-  const selected=rows(await db.prepare("SELECT * FROM jobs WHERE status='pending' AND purged=0 ORDER BY due_at,created_at").all()).filter(job=>!input.jobIds||input.jobIds.includes(job.id));
+  const selected=manualReprint
+   ?rows(await db.prepare(`${JOBS_SELECT} WHERE j.purged=0 AND j.status IN ('pending','print_requested','failed','uncertain') AND j.id IN (${input.jobIds.map(()=>'?').join(',')}) ORDER BY j.due_at,j.created_at`).bind(...input.jobIds).all())
+   :rows(await db.prepare(JOBS_SELECT+" WHERE j.status='pending' AND j.purged=0"+(input.jobIds?'':" AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.job_id=j.id)")+" ORDER BY j.due_at,j.created_at").all()).filter(job=>!input.jobIds||input.jobIds.includes(job.id));
+  if(!manualReprint&&input.jobIds&&selected.some(job=>job.has_print_history))fail(409,'Este arquivo já tem histórico de impressão. Escolha Reimprimir para criar outra tentativa.','reprint_required');
   if(input.jobIds&&selected.length!==new Set(input.jobIds).size)fail(409,'Algum arquivo já mudou de situação. Atualize a fila antes de imprimir.','selection_changed');
   if(!selected.length)return response({requestId:crypto.randomUUID(),preparedAt:nowIso(),jobs:[]});
   if(selected.length>20||selected.reduce((n,j)=>n+j.bytes,0)>BATCH_BYTES||selected.reduce((n,j)=>n+j.pages,0)>500)fail(413,'O lote passa de 40 MB, 500 etiquetas ou 20 arquivos. Peça para preparar um PDF com o lote completo ou reduzir a seleção.','batch_too_large');
   // Validate every stored source before reserving any job; do not silently skip a damaged PDF.
   for(const job of selected)await loadPdf(db,job);
-  const requestId=crypto.randomUUID(),at=nowIso(),until=new Date(Date.now()+LEASE_MS).toISOString(),placeholders=selected.map(()=>'?').join(','),ids=selected.map(j=>j.id);
+  const requestId=crypto.randomUUID(),at=nowIso(),until=new Date(Date.now()+LEASE_MS).toISOString();
+  const conditions=selected.map(()=>'(id=? AND attempt_id=? AND status=? AND purged=0)').join(' OR '),identities=selected.flatMap(job=>[job.id,job.attempt_id,job.status]);
+  // Validate the complete old selection inside the transaction. A concurrent
+  // archive, cancellation, requeue or manual request makes the whole claim fail.
+  // Every explicit manual reprint gets a fresh ID, even when an administrator
+  // previously requeued the file. Existing attempt rows remain untouched.
   const result=await db.batch([
-   db.prepare(`INSERT INTO print_requests(id,actor_id,status,created_at,updated_at,lease_until) SELECT ?,?,'printing',?,?,? WHERE EXISTS(SELECT 1 FROM jobs WHERE status='pending' AND id IN (${placeholders}))`).bind(requestId,actor(current),at,at,until,...ids),
-   db.prepare(`UPDATE jobs SET status='printing',request_id=?,updated_at=?,error=NULL WHERE status='pending' AND id IN (${placeholders}) AND EXISTS(SELECT 1 FROM print_requests WHERE id=?) RETURNING *`).bind(requestId,at,...ids,requestId),
+   db.prepare(`INSERT INTO print_requests(id,actor_id,status,created_at,updated_at,lease_until) SELECT ?,?,'printing',?,?,? WHERE (SELECT COUNT(*) FROM jobs WHERE ${conditions})=?`).bind(requestId,actor(current),at,at,until,...identities,selected.length),
+   ...selected.map(job=>db.prepare("UPDATE jobs SET status='printing',request_id=?,updated_at=?,error=NULL,attempt_id=? WHERE id=? AND attempt_id=? AND status=? AND purged=0 AND EXISTS(SELECT 1 FROM print_requests WHERE id=?) RETURNING *").bind(requestId,at,manualReprint?crypto.randomUUID():job.attempt_id,job.id,job.attempt_id,job.status,requestId)),
    db.prepare("INSERT INTO attempts(id,job_id,request_id,status,started_at) SELECT attempt_id,id,?,'printing',? FROM jobs WHERE request_id=? AND status='printing'").bind(requestId,at,requestId)
   ]);
-  const claimed=rows(result[1]);if(!claimed.length)fail(409,'A fila mudou. Atualize antes de imprimir.','selection_changed');
-  return response({requestId,preparedAt:at,jobs:claimed.map(toJob)});
+  const claimed=result.slice(1,1+selected.length).flatMap(rows);if(claimed.length!==selected.length)fail(409,'A fila mudou. Atualize antes de imprimir.','selection_changed');
+  return response({requestId,preparedAt:at,jobs:claimed.map(job=>toJob({...job,has_print_history:1}))});
  }
  if(path==='/api/print/finish'&&request.method==='POST') {
   const input=await readJson(request);if(!UUID.test(input.requestId||'')||!['print_requested','uncertain'].includes(input.status))fail(400,'Resultado de impressão inválido.','invalid_result');
   const print=await db.prepare('SELECT * FROM print_requests WHERE id=?').bind(input.requestId).first();if(!print||print.actor_id!==actor(current))fail(403,'Esta solicitação pertence a outro computador.','attempt_mismatch');
-  if(print.status!=='printing'){if(print.status!==input.status)fail(409,'Esta tentativa já foi encerrada. Confira o papel.','attempt_mismatch');return response({jobs:rows(await db.prepare('SELECT * FROM jobs WHERE request_id=?').bind(print.id).all()).map(toJob)});}
+  if(print.status!=='printing'){if(print.status!==input.status)fail(409,'Esta tentativa já foi encerrada. Confira o papel.','attempt_mismatch');return response({jobs:rows(await db.prepare(JOBS_SELECT+' WHERE j.request_id=?').bind(print.id).all()).map(toJob)});}
   const at=nowIso(),error=input.status==='uncertain'?String(input.error||'Confira a impressão antes de tentar novamente.').slice(0,1000):null;
   await db.batch([
    db.prepare("UPDATE jobs SET status=?,updated_at=?,requested_at=?,error=? WHERE request_id=? AND status='printing' AND EXISTS(SELECT 1 FROM print_requests WHERE id=? AND status='printing')").bind(input.status,at,input.status==='print_requested'?at:null,error,print.id,print.id),
    db.prepare("UPDATE attempts SET status=?,finished_at=?,error=? WHERE request_id=? AND status='printing' AND EXISTS(SELECT 1 FROM print_requests WHERE id=? AND status='printing')").bind(input.status,at,error,print.id,print.id),
    db.prepare("UPDATE print_requests SET status=?,updated_at=?,lease_until=NULL,error=? WHERE id=? AND status='printing'").bind(input.status,at,error,print.id)
-  ]);return response({jobs:rows(await db.prepare('SELECT * FROM jobs WHERE request_id=?').bind(print.id).all()).map(toJob)});
+  ]);return response({jobs:rows(await db.prepare(JOBS_SELECT+' WHERE j.request_id=?').bind(print.id).all()).map(toJob)});
  }
  fail(404,'Ação não encontrada.','not_found');
 }
@@ -224,12 +236,17 @@ export default {
   }
  },
  async scheduled(_event,env){if(env.DB){
-  await expire(env.DB);const at=nowIso(),days=Math.max(7,Math.min(365,Number(env.PDF_RETENTION_DAYS)||30)),cutoff=new Date(Date.now()-days*86400000).toISOString();
-  await env.DB.batch([
+  await expire(env.DB);const at=nowIso(),configuredDays=Number(env.PDF_RETENTION_DAYS);
+  const cleanup=[
    env.DB.prepare('DELETE FROM sessions WHERE expires_at<=?').bind(at),env.DB.prepare('DELETE FROM pair_codes WHERE expires_at<=?').bind(at),env.DB.prepare('DELETE FROM auth_failures WHERE expires_at<=?').bind(at),
-   env.DB.prepare("DELETE FROM pdf_chunks WHERE job_id IN (SELECT id FROM jobs WHERE purged=0 AND status IN ('print_requested','cancelled','failed') AND updated_at<?)").bind(cutoff),
-   env.DB.prepare("UPDATE jobs SET purged=1 WHERE purged=0 AND status IN ('print_requested','cancelled','failed') AND updated_at<?").bind(cutoff)
-  ]);
+  ];
+  // PDFs have no automatic expiry by default. Optional retention must be an
+  // explicit positive runtime setting; the storage quota still applies.
+  if(Number.isFinite(configuredDays)&&configuredDays>0){
+   const cutoff=new Date(Date.now()-Math.min(configuredDays,3650)*86400000).toISOString();
+   cleanup.push(env.DB.prepare("DELETE FROM pdf_chunks WHERE job_id IN (SELECT id FROM jobs WHERE purged=0 AND status IN ('print_requested','cancelled','failed') AND updated_at<?)").bind(cutoff),env.DB.prepare("UPDATE jobs SET purged=1 WHERE purged=0 AND status IN ('print_requested','cancelled','failed') AND updated_at<?").bind(cutoff));
+  }
+  await env.DB.batch(cleanup);
  }}
 };
 export const limits=Object.freeze({maxPdf:MAX_PDF,chunk:CHUNK,maxBatchBytes:BATCH_BYTES,leaseMs:LEASE_MS});

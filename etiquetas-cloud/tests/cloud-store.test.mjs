@@ -90,3 +90,9 @@ test('the adapter rejects physical-print status and sends only the claim identit
   const body = JSON.parse(calls[0].options.body);
   assert.deepEqual(body, { requestId, status: 'uncertain', error: 'Connection interrupted' });
 });
+
+test('a manual repeat passes explicit file selection to the reservation endpoint', async () => {
+  const { store, calls } = createCloud();
+  await store.prepareBrowserPrint({ jobIds: [jobId], reprint: true });
+  assert.deepEqual(JSON.parse(calls.find(call => call.path === '/api/print/prepare').options.body), { jobIds: [jobId], reprint: true });
+});

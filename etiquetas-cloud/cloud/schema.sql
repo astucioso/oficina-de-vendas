@@ -17,6 +17,7 @@ CREATE INDEX IF NOT EXISTS jobs_status_due ON jobs(status,due_at);
 CREATE INDEX IF NOT EXISTS jobs_created_desc ON jobs(created_at DESC);
 CREATE TABLE IF NOT EXISTS pdf_chunks (job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(job_id,part));
 CREATE TABLE IF NOT EXISTS attempts (id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE, request_id TEXT NOT NULL REFERENCES print_requests(id), status TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT, error TEXT);
+CREATE INDEX IF NOT EXISTS attempts_job_id ON attempts(job_id);
 CREATE INDEX IF NOT EXISTS attempts_status_request ON attempts(status,request_id);
 CREATE TRIGGER IF NOT EXISTS limit_private_pdf_storage BEFORE INSERT ON jobs
  WHEN NEW.purged=0 AND COALESCE((SELECT SUM(bytes) FROM jobs WHERE purged=0),0)+NEW.bytes>314572800
