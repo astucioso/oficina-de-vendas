@@ -1,0 +1,8 @@
+Print.js 1.6.0 - MIT License. See print-js-LICENSE.txt.
+Official npm package: https://registry.npmjs.org/print-js/1.6.0
+Official tarball: https://registry.npmjs.org/print-js/-/print-js-1.6.0.tgz
+Source: https://github.com/crabbly/Print.js/tree/v1.6.0
+The unmodified standalone package/dist/print.js is published under the local name print.min.js.
+Official npm SHA-512 integrity verified: sha512-BfnOIzSKbqGRtO4o0rnj/K3681BSd2QUrsIZy/+WdCIugjIswjmx3lDEZpXB2ruGf9d4b3YNINri81+J0FsBWg==
+print.min.js SHA-256: 33874a03750cae0cd775c0645abd00c32799260b8e8a191cb06ac07fb1a5c307
+Print.js opens the browser printing flow. Its callbacks do not prove physical printing.
