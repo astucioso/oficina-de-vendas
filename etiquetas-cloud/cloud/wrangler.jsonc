@@ -1,0 +1,10 @@
+{
+  "name": "durvex-etiquetas",
+  "account_id": "3e6d13a0c46979c117d2de11d1e182d9",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./assets", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "d1_databases": [{ "binding": "DB", "database_name": "durvex-etiquetas", "database_id": "4e7bfd87-7d8e-4e65-b7b2-a1dbaa53c768" }],
+  "observability": { "enabled": true, "head_sampling_rate": 0.1 },
+  "triggers": { "crons": ["*/30 * * * *"] }
+}

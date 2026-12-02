@@ -1,0 +1,158 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { readFile } from 'node:fs/promises';
+import pdfLib from '../vendor/pdf-lib.cjs';
+import worker from './worker.mjs';
+
+const ORIGIN='https://labels.example.test',PASSWORD='test-only-strong-password-123456';
+class D1Statement {
+ constructor(db,sql,args=[]){this.db=db;this.sql=sql;this.args=args;}
+ bind(...args){return new D1Statement(this.db,this.sql,args);}
+ execute(){if(this.db.beforeExecute)this.db.beforeExecute(this);const statement=this.db.raw.prepare(this.sql);return statement.all(...this.args).map(row=>({...row}));}
+ async all(){return{results:this.execute(),success:true};}
+ async first(column){const row=this.execute()[0]||null;return column?row?.[column]:row;}
+ async run(){return{results:this.execute(),success:true};}
+}
+class FakeD1 {
+ constructor(schema){this.raw=new DatabaseSync(':memory:');this.raw.exec(schema);this.beforeBatch=null;this.queries=0;}
+ prepare(sql){this.queries++;return new D1Statement(this,sql);}
+ async batch(statements){if(this.beforeBatch){const fn=this.beforeBatch;this.beforeBatch=null;fn(statements);}this.raw.exec('BEGIN IMMEDIATE');try{const result=statements.map(s=>({results:s.execute(),success:true}));this.raw.exec('COMMIT');return result;}catch(error){this.raw.exec('ROLLBACK');throw error;}}
+ close(){this.raw.close();}
+}
+const schema=await readFile(new URL('./schema.sql',import.meta.url),'utf8');
+async function fixture(){const db=new FakeD1(schema),env={DB:db,ADMIN_PASSWORD:PASSWORD,ASSETS:{fetch:()=>new Response('<h1>Site</h1>',{headers:{'Content-Type':'text/html'}})}};return{db,env};}
+async function api(env,path,{method='GET',cookie,json,body,headers={}}={}){
+ const all={...headers};if(cookie)all.Cookie=cookie;if(method!=='GET')all.Origin??=ORIGIN;if(json!==undefined){all['Content-Type']='application/json';body=JSON.stringify(json);}return worker.fetch(new Request(ORIGIN+path,{method,headers:all,body}),env);
+}
+const token=response=>response.headers.get('Set-Cookie')?.split(';')[0];
+async function login(env){const response=await api(env,'/api/login',{method:'POST',json:{password:PASSWORD}});assert.equal(response.status,200);return token(response);}
+async function pdf(title='Label',width=100,height=150,pages=1){const doc=await pdfLib.PDFDocument.create();doc.setTitle(title);for(let n=0;n<pages;n++)doc.addPage([width*72/25.4,height*72/25.4]);return doc.save({useObjectStreams:false});}
+async function upload(env,cookie,bytes,{dueAt=new Date().toISOString(),name='etiquetas.pdf'}={}){return api(env,'/api/jobs',{method:'POST',cookie,body:bytes,headers:{'Content-Type':'application/pdf','X-Filename':encodeURIComponent(name),'X-Title':encodeURIComponent('Envio da manhã'),'X-Due-At':dueAt}});}
+async function pair(env,admin){const minted=await api(env,'/api/pair-codes',{method:'POST',cookie:admin,json:{}});assert.equal(minted.status,200);const{code}=await minted.json();const paired=await api(env,'/api/operator/pair',{method:'POST',json:{code}});assert.equal(paired.status,200);return{code,cookie:token(paired)};}
+
+test('private API and PDFs need a session, same-origin mutations and a configured secret',async()=>{
+ const{db,env}=await fixture();try{
+ assert.equal((await api(env,'/api/jobs')).status,401);
+ assert.equal((await api(env,'/api/login',{method:'POST',json:{password:PASSWORD},headers:{Origin:'https://evil.test'}})).status,403);
+ assert.equal((await api({...env,ADMIN_PASSWORD:undefined},'/api/session')).status,503);
+ const admin=await login(env);assert.match(admin,/^__Host-durvex_session=[a-f0-9]{64}$/);
+ const response=await api(env,'/api/login',{method:'POST',json:{password:PASSWORD}});assert.match(response.headers.get('Set-Cookie'),/HttpOnly; Secure; SameSite=Strict/);
+ assert.equal((await api(env,'/api/session',{cookie:admin})).status,200);
+ const logout=await api(env,'/api/logout',{method:'POST',cookie:admin,json:{}});assert.equal(logout.status,200);assert.equal((await(await api(env,'/api/session',{cookie:admin})).json()).authenticated,false);
+ }finally{db.close();}
+});
+test('PDF storage preserves exact bytes, deduplicates and refuses mixed or A4 geometry',async()=>{
+ const{db,env}=await fixture();try{const admin=await login(env),bytes=await pdf();const uploaded=await upload(env,admin,bytes);assert.equal(uploaded.status,201);const{job}=await uploaded.json();assert.equal(job.status,'pending');assert.equal(job.pages,1);
+ const privatePdf=await api(env,`/api/jobs/${job.id}/pdf`,{cookie:admin});assert.equal(privatePdf.status,200);assert.deepEqual(new Uint8Array(await privatePdf.arrayBuffer()),bytes);assert.match(privatePdf.headers.get('Cache-Control'),/no-store/);
+ assert.equal((await upload(env,admin,bytes,{name:'outro-nome.pdf'})).status,409);
+ assert.equal((await upload(env,admin,await pdf('A4',210,297))).status,400);
+ assert.equal((await upload(env,admin,new TextEncoder().encode('not a PDF'))).status,400);
+ assert.equal((await api(env,`/api/jobs/${job.id}/pdf`)).status,401);
+ }finally{db.close();}
+});
+test('operator pairing is single use and role cannot upload, cancel or requeue',async()=>{
+ const{db,env}=await fixture();try{const admin=await login(env),paired=await pair(env,admin);assert.equal((await api(env,'/api/operator/pair',{method:'POST',json:{code:paired.code}})).status,401);
+ const status=await(await api(env,'/api/session',{cookie:paired.cookie})).json();assert.equal(status.role,'operator');
+ const uploadResponse=await upload(env,admin,await pdf('operator'));const{job}=await uploadResponse.json();
+ assert.equal((await upload(env,paired.cookie,await pdf('forbidden'))).status,403);
+ assert.equal((await api(env,`/api/jobs/${job.id}/cancel`,{method:'POST',cookie:paired.cookie,json:{}})).status,403);
+ assert.equal((await api(env,`/api/jobs/${job.id}/pdf`,{cookie:paired.cookie})).status,403);
+ assert.equal((await api(env,'/api/pair-codes',{method:'POST',cookie:admin,json:{}})).status,409);
+ const replacement=await api(env,'/api/pair-codes',{method:'POST',cookie:admin,json:{replaceDevice:true}});const{code}=await replacement.json();assert.equal((await api(env,'/api/operator/pair',{method:'POST',json:{code}})).status,200);
+ assert.equal((await(await api(env,'/api/session',{cookie:paired.cookie})).json()).authenticated,false);
+ }finally{db.close();}
+});
+test('durable claims block double clicks and require exact request and attempt for PDFs',async()=>{
+ const{db,env}=await fixture();try{const admin=await login(env),operator=(await pair(env,admin)).cookie;const uploaded=await upload(env,admin,await pdf('claim'));const{job}=await uploaded.json();
+ const prepared=await api(env,'/api/print/prepare',{method:'POST',cookie:operator,json:{}});assert.equal(prepared.status,200);const batch=await prepared.json();assert.equal(batch.jobs.length,1);assert.equal(batch.jobs[0].id,job.id);
+ assert.equal((await api(env,'/api/print/prepare',{method:'POST',cookie:operator,json:{}})).status,409);
+ assert.equal((await api(env,`/api/jobs/${job.id}/pdf?requestId=${batch.requestId}&attemptId=${batch.jobs[0].attemptId}`,{cookie:operator})).status,200);
+ assert.equal((await api(env,`/api/jobs/${job.id}/pdf?requestId=${crypto.randomUUID()}&attemptId=${batch.jobs[0].attemptId}`,{cookie:operator})).status,403);
+ assert.equal((await api(env,`/api/jobs/${job.id}/cancel`,{method:'POST',cookie:admin,json:{}})).status,409);
+ assert.equal((await api(env,'/api/pair-codes',{method:'POST',cookie:admin,json:{replaceDevice:true}})).status,409);
+ assert.equal((await api(env,'/api/print/finish',{method:'POST',cookie:operator,json:{requestId:batch.requestId,status:'submitted'}})).status,400);
+ const finish=await api(env,'/api/print/finish',{method:'POST',cookie:operator,json:{requestId:batch.requestId,status:'print_requested'}});assert.equal(finish.status,200);const finished=await finish.json();assert.equal(finished.jobs[0].status,'print_requested');assert.ok(finished.jobs[0].requestedAt);assert.equal(finished.jobs[0].printedAt,null);assert.equal(finished.jobs[0].submittedAt,null);
+ assert.equal((await api(env,'/api/print/finish',{method:'POST',cookie:operator,json:{requestId:batch.requestId,status:'print_requested'}})).status,200);
+ const empty=await(await api(env,'/api/print/prepare',{method:'POST',cookie:operator,json:{}})).json();assert.equal(empty.jobs.length,0);
+ assert.equal((await api(env,`/api/jobs/${job.id}/requeue`,{method:'POST',cookie:admin,json:{}})).status,409);
+ const requeued=await api(env,`/api/jobs/${job.id}/requeue`,{method:'POST',cookie:admin,json:{confirmReprint:true}});assert.equal(requeued.status,200);assert.notEqual((await requeued.json()).job.attemptId,batch.jobs[0].attemptId);
+ }finally{db.close();}
+});
+test('abandoned print requests become uncertain without an automatic retry',async()=>{
+ const{db,env}=await fixture();try{const admin=await login(env);await upload(env,admin,await pdf('abandoned'));const batch=await(await api(env,'/api/print/prepare',{method:'POST',cookie:admin,json:{}})).json();
+ db.raw.prepare('UPDATE print_requests SET lease_until=? WHERE id=?').run(new Date(Date.now()-1).toISOString(),batch.requestId);
+ const state=await(await api(env,'/api/jobs',{cookie:admin})).json();assert.equal(state.jobs[0].status,'uncertain');
+ assert.equal((await(await api(env,'/api/print/prepare',{method:'POST',cookie:admin,json:{}})).json()).jobs.length,0);
+ assert.equal((await api(env,'/api/print/finish',{method:'POST',cookie:admin,json:{requestId:batch.requestId,status:'print_requested'}})).status,409);
+ }finally{db.close();}
+});
+test('future jobs wait and corruption in any PDF prevents every claim',async()=>{
+ const{db,env}=await fixture();try{const admin=await login(env);const first=await(await upload(env,admin,await pdf('first'))).json(),second=await(await upload(env,admin,await pdf('second'))).json();await upload(env,admin,await pdf('future'),{dueAt:new Date(Date.now()+48*3600000).toISOString()});
+ db.raw.prepare('UPDATE pdf_chunks SET bytes=? WHERE job_id=?').run(new Uint8Array([1,2,3]),second.job.id);
+ assert.equal((await api(env,'/api/print/prepare',{method:'POST',cookie:admin,json:{}})).status,409);
+ assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status='printing'").get().n,0);
+ assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM print_requests').get().n,0);
+ const selected=await(await api(env,'/api/print/prepare',{method:'POST',cookie:admin,json:{jobIds:[first.job.id]}})).json();assert.equal(selected.jobs.length,1);
+ }finally{db.close();}
+});
+test('archive cannot delete a PDF that another tab has requeued',async()=>{
+ const{db,env}=await fixture();try{const admin=await login(env);const{job}=await(await upload(env,admin,await pdf('archive-race'))).json();await api(env,`/api/jobs/${job.id}/cancel`,{method:'POST',cookie:admin,json:{}});
+ db.beforeBatch=statements=>{if(!statements.some(statement=>statement.sql.startsWith('DELETE FROM pdf_chunks')))return;db.raw.prepare("UPDATE jobs SET status='pending',attempt_id=? WHERE id=?").run(crypto.randomUUID(),job.id);};
+ // Expiry also has a batch; arrange the hook immediately before archive's own batch.
+ const original=db.batch.bind(db);db.batch=async statements=>{if(statements.some(statement=>statement.sql.startsWith('DELETE FROM pdf_chunks')))db.raw.prepare("UPDATE jobs SET status='pending',attempt_id=? WHERE id=?").run(crypto.randomUUID(),job.id);return original(statements);};
+ assert.equal((await api(env,`/api/jobs/${job.id}/archive`,{method:'POST',cookie:admin,json:{confirmDelete:true}})).status,409);
+ assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM pdf_chunks WHERE job_id=?').get(job.id).n,1);assert.equal(db.raw.prepare('SELECT purged FROM jobs WHERE id=?').get(job.id).purged,0);
+ }finally{db.close();}
+});
+test('failed pair codes and login attempts are rate limited in durable storage',async()=>{
+ const{db,env}=await fixture();try{for(let n=0;n<10;n++)assert.equal((await api(env,'/api/login',{method:'POST',json:{password:'wrong'}})).status,401);assert.equal((await api(env,'/api/login',{method:'POST',json:{password:PASSWORD}})).status,429);for(let n=0;n<10;n++)assert.equal((await api(env,'/api/operator/pair',{method:'POST',json:{code:'111111'}})).status,401);assert.equal((await api(env,'/api/operator/pair',{method:'POST',json:{code:'111111'}})).status,429);}finally{db.close();}
+});
+test('one-time setup hashes the password and only one concurrent setup can create an admin session',async()=>{
+ const{db,env:oldEnv}=await fixture();const env={...oldEnv,ADMIN_PASSWORD:undefined,SETUP_TOKEN:'test-only-bootstrap-token-00000000000000000000'};
+ try{
+  const before=await(await api(env,'/api/session')).json();assert.equal(before.setupRequired,true);assert.equal(before.authenticated,false);
+  assert.equal((await api(env,'/api/setup',{method:'POST',json:{token:'wrong',password:PASSWORD}})).status,401);
+  assert.equal((await api(env,'/api/setup',{method:'POST',json:{token:env.SETUP_TOKEN,password:'short'}})).status,400);
+  const setup=await Promise.all([api(env,'/api/setup',{method:'POST',json:{token:env.SETUP_TOKEN,password:PASSWORD}}),api(env,'/api/setup',{method:'POST',json:{token:env.SETUP_TOKEN,password:PASSWORD}})]);
+  assert.deepEqual(setup.map(response=>response.status).sort(),[201,409]);assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM sessions WHERE role='admin'").get().n,1);
+  const stored=db.raw.prepare("SELECT value FROM settings WHERE key='admin_password_hash'").get().value;assert.ok(!stored.includes(PASSWORD));const parsed=JSON.parse(stored);assert.equal(parsed.algorithm,'PBKDF2-SHA256');assert.equal(parsed.iterations,100000);assert.equal(parsed.salt.length,64);assert.equal(parsed.hash.length,64);
+  const admin=token(setup.find(response=>response.status===201));assert.equal((await(await api(env,'/api/session',{cookie:admin})).json()).setupRequired,false);
+  assert.equal((await api(env,'/api/login',{method:'POST',json:{password:PASSWORD}})).status,200);
+  assert.equal((await api(env,'/api/setup',{method:'POST',json:{token:env.SETUP_TOKEN,password:'another-password-12345'}})).status,409);
+  const code=await api(env,'/api/pair-codes',{method:'POST',cookie:admin,json:{}});assert.equal(code.status,200);assert.equal((await api(env,'/api/operator/pair',{method:'POST',json:{code:(await code.json()).code}})).status,200);
+ }finally{db.close();}
+});
+test('an upload transaction rollback never publishes half of a PDF',async()=>{
+ const{db,env}=await fixture();try{const admin=await login(env);db.raw.exec("CREATE TRIGGER reject_test_chunk BEFORE INSERT ON pdf_chunks BEGIN SELECT RAISE(ABORT,'test_write_failure'); END;");
+  assert.equal((await upload(env,admin,await pdf('rollback'))).status,500);assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM jobs').get().n,0);assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM pdf_chunks').get().n,0);
+ }finally{db.close();}
+});
+test('a competing print claim is rejected by the database unique active-request constraint',async()=>{
+ const{db,env}=await fixture();try{const admin=await login(env);await upload(env,admin,await pdf('parallel-one'));await upload(env,admin,await pdf('parallel-two'));
+  const responses=await Promise.all([api(env,'/api/print/prepare',{method:'POST',cookie:admin,json:{}}),api(env,'/api/print/prepare',{method:'POST',cookie:admin,json:{}})]);assert.deepEqual(responses.map(response=>response.status).sort(),[200,409]);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM print_requests WHERE status='printing'").get().n,1);assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM attempts WHERE status='printing'").get().n,2);
+ }finally{db.close();}
+});
+test('retention removes only old finished PDFs while pending, printing and uncertain sources remain',async()=>{
+ const{db,env}=await fixture();try{const admin=await login(env);const jobs=[];for(const label of ['old-final','old-pending','old-uncertain'])jobs.push((await(await upload(env,admin,await pdf(label))).json()).job);const old=new Date(Date.now()-31*86400000).toISOString();
+  db.raw.prepare("UPDATE jobs SET status='cancelled',updated_at=? WHERE id=?").run(old,jobs[0].id);db.raw.prepare("UPDATE jobs SET status='pending',updated_at=? WHERE id=?").run(old,jobs[1].id);db.raw.prepare("UPDATE jobs SET status='uncertain',updated_at=? WHERE id=?").run(old,jobs[2].id);
+  await worker.scheduled({},env);const after=db.raw.prepare('SELECT id,purged FROM jobs ORDER BY id').all();assert.equal(after.find(row=>row.id===jobs[0].id).purged,1);assert.equal(after.find(row=>row.id===jobs[1].id).purged,0);assert.equal(after.find(row=>row.id===jobs[2].id).purged,0);
+  assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM pdf_chunks').get().n,2);assert.equal((await api(env,`/api/jobs/${jobs[0].id}/pdf`,{cookie:admin})).status,410);
+ }finally{db.close();}
+});
+test('multi-chunk PDF downloads use bounded groups and detect a missing or altered chunk',async()=>{
+ const{db,env}=await fixture();try{const admin=await login(env),base=await pdf('multi-chunk');const bytes=new Uint8Array(512*1024*6+317);bytes.set(base);bytes.fill(32,base.length);
+  const result=await upload(env,admin,bytes);assert.equal(result.status,201);const{job}=await result.json();assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM pdf_chunks WHERE job_id=?').get(job.id).n,7);
+  const original=db.batch.bind(db);const groups=[];db.batch=async statements=>{if(statements.every(statement=>statement.sql.startsWith('SELECT part,bytes FROM pdf_chunks')))groups.push(statements.length);return original(statements);};
+  const fetched=await api(env,`/api/jobs/${job.id}/pdf`,{cookie:admin});assert.equal(fetched.status,200);assert.deepEqual(new Uint8Array(await fetched.arrayBuffer()),bytes);assert.deepEqual(groups,[4,3]);
+  db.raw.prepare('UPDATE pdf_chunks SET bytes=? WHERE job_id=? AND part=3').run(new Uint8Array(512*1024),job.id);assert.equal((await api(env,`/api/jobs/${job.id}/pdf`,{cookie:admin})).status,409);
+  db.raw.prepare('DELETE FROM pdf_chunks WHERE job_id=? AND part=2').run(job.id);assert.equal((await api(env,`/api/jobs/${job.id}/pdf`,{cookie:admin})).status,409);
+ }finally{db.close();}
+});
+test('requeue cannot publish a pending job after archival finishes during PDF validation',async()=>{
+ const{db,env}=await fixture();try{const admin=await login(env),{job}=await(await upload(env,admin,await pdf('requeue-archive-race'))).json();await api(env,`/api/jobs/${job.id}/cancel`,{method:'POST',cookie:admin,json:{}});
+  db.beforeExecute=statement=>{if(!statement.sql.startsWith("UPDATE jobs SET status='pending'"))return;db.beforeExecute=null;db.raw.prepare('DELETE FROM pdf_chunks WHERE job_id=?').run(job.id);db.raw.prepare('UPDATE jobs SET purged=1 WHERE id=?').run(job.id);};
+  const retried=await api(env,`/api/jobs/${job.id}/requeue`,{method:'POST',cookie:admin,json:{confirmReprint:true}});assert.equal(retried.status,409);const after=db.raw.prepare('SELECT status,purged FROM jobs WHERE id=?').get(job.id);assert.equal(after.status,'cancelled');assert.equal(after.purged,1);assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM jobs WHERE purged=1 AND status='pending'").get().n,0);
+ }finally{db.close();}
+});

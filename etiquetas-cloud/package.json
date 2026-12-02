@@ -1,0 +1,15 @@
+{
+  "name": "durvex-etiquetas-online",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "node scripts/build-cloud-assets.mjs --origin https://durvex-etiquetas.kanekihugo546476.workers.dev",
+    "check": "node tools/check-cloud-release.mjs --origin https://durvex-etiquetas.kanekihugo546476.workers.dev",
+    "test": "node --test cloud/worker.test.mjs tests/frontend.test.mjs tests/station-web.test.mjs tests/cloud-store.test.mjs",
+    "deploy": "wrangler deploy --config cloud/wrangler.jsonc",
+    "migrate": "wrangler d1 execute durvex-etiquetas --remote --file=cloud/schema.sql --config cloud/wrangler.jsonc --yes"
+  },
+  "devDependencies": { "wrangler": "4.169.1" }
+}

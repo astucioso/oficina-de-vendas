@@ -1,0 +1,52 @@
+# DURVEX — Central Online de Etiquetas
+
+Aplicação hospedada em Cloudflare Workers, com fila e PDFs privados no D1.
+
+- Administração: https://durvex-etiquetas.kanekihugo546476.workers.dev/
+- Impressão: https://durvex-etiquetas.kanekihugo546476.workers.dev/imprimir/
+
+O administrador envia os PDFs pelo navegador. O operador conecta o computador
+com um código de uso único e usa o botão IMPRIMIR TUDO. Os arquivos ficam no
+servidor; a operação não usa pasta compartilhada nem servidor no computador.
+As telas consultam novas informações a cada 30 segundos enquanto estão abertas.
+
+## Manutenção do código
+
+Use Node.js 24 ou mais recente. A operação da madeireira usa somente o site;
+os comandos abaixo são para desenvolvimento e publicação.
+
+```sh
+npm install --ignore-scripts
+npm test
+npm run build
+npm run check
+npx wrangler login
+npm run migrate
+npm run deploy
+```
+
+A configuração em `cloud/wrangler.jsonc` aponta para a conta e o D1 da aplicação
+existente. Preserve esses identificadores nas atualizações. O deploy não exige
+apagar a base. Segredos são cadastrados no Worker e nunca entram no GitHub.
+
+O primeiro acesso usa um link privado de uso único para criar a senha. Os
+detalhes da API, autenticação e limites estão em [cloud/README.md](cloud/README.md).
+A preparação da impressora está em [tools/CLOUD-DEPLOYMENT.md](tools/CLOUD-DEPLOYMENT.md).
+
+## Dados e impressão
+
+Os PDFs devem estar prontos em 100 × 150 mm. O servidor mantém os bytes originais,
+valida o tamanho das páginas e usa SHA-256 para conferir os downloads. Uma trava
+no D1 impede duas solicitações de impressão simultâneas da mesma fila.
+
+O navegador registra uma impressão solicitada. A equipe confere fisicamente a
+saída das etiquetas e a postagem dos pacotes. Tentativas interrompidas exigem
+revisão do administrador antes de repetir.
+
+Há espaço para 300 MiB de PDFs. Fontes finalizadas são removidas após 30 dias,
+mantendo o histórico; pendências e tentativas incertas são preservadas. Não
+altere a retenção nem apague dados reais para executar testes de manutenção.
+
+O fluxo de API foi verificado por HTTPS com um PDF sintético de mais de 3 MiB,
+armazenamento em sete partes, pareamento, sessão, concorrência e integridade.
+Essa verificação não substitui o teste físico na impressora de destino.

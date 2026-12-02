@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#173e32">
+  <title>DURVEX · Imprimir etiquetas</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23173e32'/%3E%3Cpath d='M18 16h14c13 0 18 8 18 16s-5 16-18 16H18zm10 9v14h4c6 0 8-3 8-7s-2-7-8-7z' fill='%23f4f1e9'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./station.css">
+  <script src="../static-config.js" defer></script>
+  <script src="../pdf-lib.min.js" defer></script>
+  <script src="../folder-store.js" defer></script>
+  <script src="../cloud-store.js" defer></script>
+  <script src="../print.min.js" defer></script>
+  <script src="./station.js" defer></script>
+</head>
+<body>
+  <header class="header"><a class="wordmark" href="./" aria-label="DURVEX, tela de impressão"><span class="brand-symbol" aria-hidden="true"><i></i><i></i><i></i></span>DURVEX</a><span class="paper-format">ETIQUETAS · 100 × 150 mm</span></header>
+  <main>
+    <span class="eyebrow">IMPRESSÃO DA MADEIREIRA</span>
+    <h1 id="main-title">Suas etiquetas<br>estão aqui.</h1>
+    <p id="instruction" class="instruction">Conectando à central de etiquetas…</p>
+    <form id="operator-connect" class="operator-connect" hidden><label for="operator-code">Código de conexão</label><input id="operator-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required><button id="operator-submit" type="submit" class="secondary">Conectar este computador</button><p>O código de 6 dígitos é gerado na central por quem prepara os arquivos. É usado para conectar este navegador.</p></form>
+    <div id="file-count" class="file-count" hidden><strong id="count">0</strong><span id="count-label">arquivos prontos para imprimir</span></div>
+    <p id="deadline" class="deadline" hidden></p>
+    <button id="print-all" class="print-all" type="button" disabled><svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><path d="M11 14V5h18v9M10 29H6V15h28v14h-4M11 24h18v12H11z" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="29" cy="19" r="1.5" fill="currentColor"/></svg><span id="primary-label">AGUARDE…</span></button>
+    <p id="print-hint" class="print-hint">Aperte uma vez e aguarde.</p>
+    <div id="result" class="result" role="status" hidden><span aria-hidden="true">✓</span><div><strong id="result-title"></strong><p id="result-detail"></p></div></div>
+    <div id="error" class="error" role="alert" hidden><strong id="error-title">Não foi possível continuar.</strong><p id="error-detail"></p></div>
+    <div id="next-step" class="next-step" hidden><span aria-hidden="true">✓</span><p>Confira o que saiu da impressora.<br>Cole cada etiqueta no pacote certo.</p></div>
+    <button id="help-print" class="text-button" type="button" hidden>As etiquetas não saíram?</button>
+    <details id="queue-details" class="queue-details" hidden><summary>Ver arquivos deste envio</summary><ul id="file-list"></ul></details>
+  </main>
+  <footer><span id="connection-status" class="connection-status"><i></i>Conectando à central</span><button id="settings-open" class="text-button" type="button">Configurações</button></footer>
+  <dialog id="settings-dialog" class="settings-dialog"><form method="dialog"><button class="close" aria-label="Fechar configurações">×</button></form><span class="eyebrow">CONFIGURAÇÃO FEITA UMA VEZ</span><h2>Preparar a impressão</h2><p>A Knup precisa estar instalada no Windows, como impressora padrão, com papel de 100 × 150 mm. Use somente este computador para imprimir esta fila; não abra a impressão em outro PC ao mesmo tempo.</p><ol><li id="connection-step">Conecte este navegador com o código de 6 dígitos gerado na central.</li><li>Faça o teste com uma etiqueta e confira o tamanho.</li><li>Para imprimir sem a janela de confirmação, abra esta tela pelo atalho do Chrome configurado para impressão direta.</li></ol><button id="choose-folder" class="secondary" type="button" hidden>Escolher pasta de etiquetas</button><p id="folder-name" class="folder-name">Este computador recebe os PDFs pela central online.</p><a class="shortcut-link" href="../Configurar-atalho-impressao.ps1" download>Baixar configuração do atalho do Chrome</a><p class="setting-note">Este arquivo prepara um atalho do navegador. A impressão direta depende desse atalho e da impressora padrão configurada. Em uma aba normal, o navegador pode pedir para confirmar a impressão.</p><a class="central-link" href="../">Abrir a central de envio ↗</a></dialog>
+  <dialog id="help-dialog" class="settings-dialog"><form method="dialog"><button class="close" aria-label="Fechar ajuda">×</button></form><span class="eyebrow">CONFIRA ANTES DE REPETIR</span><h2>As etiquetas saíram?</h2><p>Confira se a Knup está ligada, com papel, e se existe uma janela de impressão esperando confirmação.</p><p class="help-caution">O site sabe que a impressão foi solicitada ao navegador. Ele não confirma que o papel saiu. Repetir pode gerar etiquetas duplicadas.</p><button id="retry-last" class="secondary" type="button" hidden>Liberar novamente o último envio</button><p id="retry-note" class="setting-note">Se precisar repetir um envio anterior, peça para quem preparou os arquivos liberar a reimpressão na central.</p></dialog>
+  <noscript><div class="noscript">Ative o JavaScript e abra este site no Chrome ou Edge do computador da impressora.</div></noscript>
+</body>
+</html>

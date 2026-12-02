@@ -1,0 +1,5 @@
+pdf-lib 1.17.1 - MIT. See pdf-lib-LICENSE.txt.
+https://github.com/Hopding/pdf-lib/tree/v1.17.1
+Print.js 1.6.0 - MIT. See print-js-LICENSE.txt and print-js-SOURCE.txt.
+https://github.com/crabbly/Print.js/tree/v1.6.0
+Both standalone files are unchanged and were checked against official npm SHA-512 integrity.
