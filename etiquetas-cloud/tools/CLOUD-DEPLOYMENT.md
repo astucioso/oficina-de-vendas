@@ -1,7 +1,7 @@
 # DURVEX — Central online de etiquetas
 
 Este é o fluxo atual. O responsável envia os PDFs pelo site e o computador da
-madeireira recebe a fila pelo próprio site. Não há pasta compartilhada,
+DURVEX recebe a fila pelo próprio site. Não há pasta compartilhada,
 OneDrive, Google Drive, servidor local ou aplicativo de impressão para instalar.
 O navegador e o driver já instalado da Knup fazem a impressão.
 
@@ -36,11 +36,11 @@ segredos, bancos, certificados, programas e arquivos ZIP não entram no deploy.
 O arquivo `folder-store.js` pode continuar como dependência de compatibilidade;
 o modo publicado é `DURVEX_CLOUD_MODE=true`, com transporte pela API.
 
-## Preparação única no computador da madeireira
+## Preparação única no computador da DURVEX
 
 1. Instale o driver correto da Knup e deixe a impressora com papel 100 × 150 mm.
 2. Na central administrativa, gere o código de conexão. No computador da
-   madeireira, abra `/imprimir/` e digite os seis números. O código vence em
+   DURVEX, abra `/imprimir/` e digite os seis números. O código vence em
    cinco minutos e só pode ser utilizado uma vez.
 3. Para imprimir com um único botão sem confirmar a janela do navegador,
    execute o helper opcional `Configurar-atalho-impressao.ps1`, baixado do próprio
@@ -58,7 +58,7 @@ computador já conectado, a central exige confirmar sua substituição.
 ## Uso diário
 
 O responsável envia o PDF original de etiquetas 100 × 150 mm e informa o prazo.
-Na madeireira, basta abrir a tela de impressão e apertar **IMPRIMIR TUDO** uma
+Na DURVEX, basta abrir a tela de impressão e apertar **IMPRIMIR TUDO** uma
 vez. A equipe confere as etiquetas que saíram, identifica os pacotes e faz a
 postagem dentro do prazo informado no marketplace.
 

@@ -13,7 +13,15 @@
     return `${p.year}-${p.month}-${p.day}`;
   }
   function clock(value) { return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }).format(new Date(value)); }
-  function readyJobs() { return state.jobs.filter(job => job.status === 'pending' && brazilDay(job.dueAt) <= brazilDay()).sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt)); }
+  function deadlineDay(value) {
+    const day = brazilDay(value), today = brazilDay();
+    if (day === today) return 'hoje';
+    const tomorrow = new Date(`${today}T12:00:00Z`);
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+    if (day === brazilDay(tomorrow)) return 'amanhã';
+    return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(value));
+  }
+  function readyJobs() { return state.jobs.filter(job => job.status === 'pending').sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt)); }
   function supported() { return isCloud ? typeof window.fetch === 'function' && Boolean(window.crypto?.subtle) && window.isSecureContext !== false : typeof window.showDirectoryPicker === 'function' && window.isSecureContext !== false; }
   function setError(message, title = 'Não foi possível continuar.', kind = 'print') { $('error-title').textContent = title; $('error-detail').textContent = message; $('error').dataset.kind = kind; $('error').hidden = false; }
   function connection(text, offline = false) { $('connection-status').lastChild.textContent = text; $('connection-status').classList.toggle('offline', offline); }
@@ -47,7 +55,8 @@
     $('deadline').hidden = !ready.length;
     if (ready.length) {
       const late = new Date(ready[0].dueAt).getTime() < Date.now();
-      $('deadline').textContent = late ? 'O prazo informado já passou. Confira a validade das etiquetas antes de enviar os pacotes.' : `Postagem prevista até ${clock(ready[0].dueAt)}. Prepare os pacotes com antecedência.`;
+      const deadline = `${deadlineDay(ready[0].dueAt)} até ${clock(ready[0].dueAt)}`;
+      $('deadline').textContent = late ? `Prazo de postagem: ${deadline}. O prazo já passou. Confira a validade das etiquetas antes de enviar os pacotes.` : `Prazo de postagem: ${deadline}. Você já pode imprimir.`;
       $('deadline').classList.toggle('late', late);
     }
     $('print-all').classList.toggle('busy', state.busy);
@@ -67,7 +76,7 @@
       connection('Computador ainda não conectado', true);
     } else if (!state.store) {
       $('primary-label').textContent = state.connecting ? 'CONECTANDO…' : 'CONECTAR PASTA';
-      $('instruction').textContent = 'Na primeira vez, escolha a pasta de etiquetas que foi compartilhada com a madeireira.';
+      $('instruction').textContent = 'Na primeira vez, escolha a pasta de etiquetas que foi compartilhada com a DURVEX.';
       $('print-hint').textContent = 'Essa configuração é feita uma vez por quem prepara os pedidos.';
       connection('Pasta ainda não conectada', true);
     } else {

@@ -87,13 +87,19 @@ test('abandoned print requests become uncertain without an automatic retry',asyn
  assert.equal((await api(env,'/api/print/finish',{method:'POST',cookie:admin,json:{requestId:batch.requestId,status:'print_requested'}})).status,409);
  }finally{db.close();}
 });
-test('future jobs wait and corruption in any PDF prevents every claim',async()=>{
- const{db,env}=await fixture();try{const admin=await login(env);const first=await(await upload(env,admin,await pdf('first'))).json(),second=await(await upload(env,admin,await pdf('second'))).json();await upload(env,admin,await pdf('future'),{dueAt:new Date(Date.now()+48*3600000).toISOString()});
+test('corruption in any pending PDF prevents every claim, including future posting deadlines',async()=>{
+ const{db,env}=await fixture();try{const admin=await login(env);const first=await(await upload(env,admin,await pdf('first'))).json(),second=await(await upload(env,admin,await pdf('second'))).json();const future=await(await upload(env,admin,await pdf('future'),{dueAt:new Date(Date.now()+48*3600000).toISOString()})).json();
  db.raw.prepare('UPDATE pdf_chunks SET bytes=? WHERE job_id=?').run(new Uint8Array([1,2,3]),second.job.id);
  assert.equal((await api(env,'/api/print/prepare',{method:'POST',cookie:admin,json:{}})).status,409);
  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status='printing'").get().n,0);
  assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM print_requests').get().n,0);
- const selected=await(await api(env,'/api/print/prepare',{method:'POST',cookie:admin,json:{jobIds:[first.job.id]}})).json();assert.equal(selected.jobs.length,1);
+ const selected=await(await api(env,'/api/print/prepare',{method:'POST',cookie:admin,json:{jobIds:[first.job.id,future.job.id]}})).json();assert.equal(selected.jobs.length,2);assert.ok(selected.jobs.some(job=>job.id===future.job.id));
+ }finally{db.close();}
+});
+test('a future posting deadline is immediately printable in the normal unfiltered queue',async()=>{
+ const{db,env}=await fixture();try{const admin=await login(env),deadline=new Date(Date.now()+48*3600000).toISOString();const uploaded=await upload(env,admin,await pdf('pack-orders-in-advance'),{dueAt:deadline});assert.equal(uploaded.status,201);const{job}=await uploaded.json();
+  const prepared=await api(env,'/api/print/prepare',{method:'POST',cookie:admin,json:{}});assert.equal(prepared.status,200);const batch=await prepared.json();assert.equal(batch.jobs.length,1);assert.equal(batch.jobs[0].id,job.id);assert.equal(batch.jobs[0].dueAt,deadline);assert.equal(batch.jobs[0].status,'printing');
+  assert.equal((await api(env,'/api/print/prepare',{method:'POST',cookie:admin,json:{}})).status,409);
  }finally{db.close();}
 });
 test('archive cannot delete a PDF that another tab has requeued',async()=>{

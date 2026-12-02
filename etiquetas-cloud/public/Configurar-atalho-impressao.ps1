@@ -37,7 +37,7 @@ try {
         $shortcut.Arguments = '--kiosk-printing --user-data-dir="' + $profilePath + '" --app="' + $operatorUrl + '"'
         $shortcut.WorkingDirectory = Split-Path -Parent $chromeExe
         $shortcut.IconLocation = $chromeExe + ',0'
-        $shortcut.Description = 'DURVEX - Etiquetas 100 x 150 mm no site da madeireira'
+        $shortcut.Description = 'DURVEX - Etiquetas 100 x 150 mm no site da DURVEX'
         $shortcut.WindowStyle = 1
         $shortcut.Save()
     }

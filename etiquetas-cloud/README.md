@@ -12,7 +12,7 @@ As telas consultam novas informações a cada 30 segundos enquanto estão aberta
 
 ## Manutenção do código
 
-Use Node.js 24 ou mais recente. A operação da madeireira usa somente o site;
+Use Node.js 24 ou mais recente. A operação da DURVEX usa somente o site;
 os comandos abaixo são para desenvolvimento e publicação.
 
 ```sh

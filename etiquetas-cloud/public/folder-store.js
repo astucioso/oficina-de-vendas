@@ -260,7 +260,7 @@
           if (typeof value.name !== 'string' || value.name.length > 100 || typeof value.printer !== 'string' || value.printer.length > 300 || !timestamp(value.lastSeenAt)) throw problem('invalid_device', 'O sinal do computador está inválido.');
           device = { id: 'folder-station', name: value.name, printer: value.printer, lastSeenAt: new Date(value.lastSeenAt).toISOString() };
         }
-      } catch (_) { notices.push('Não foi possível conferir o último sinal do computador da madeireira.'); }
+      } catch (_) { notices.push('Não foi possível conferir o último sinal do computador da DURVEX.'); }
       jobs.sort((first, second) => Date.parse(first.dueAt) - Date.parse(second.dueAt) || Date.parse(first.createdAt) - Date.parse(second.createdAt) || first.id.localeCompare(second.id));
       return { jobs, device, transportError: Array.from(new Set(notices)).join(' ') || null, manifests };
     }
@@ -366,7 +366,7 @@
       return this._lock(async () => {
         const scan = await this._scan();
         if (scan.jobs.some(job => job.status === 'printing')) throw problem('print_in_progress', 'Já existe uma solicitação de impressão em andamento. Aguarde e confira a impressora.');
-        const eligible = job => job.status === 'pending' && brazilDay(job.dueAt) <= brazilDay(Date.now());
+        const eligible = job => job.status === 'pending';
         let selected = scan.jobs.filter(eligible);
         if (settings.jobIds !== undefined) {
           selected = settings.jobIds.map(id => scan.jobs.find(job => job.id === id));

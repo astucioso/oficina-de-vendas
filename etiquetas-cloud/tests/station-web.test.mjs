@@ -21,7 +21,8 @@ class Element {
   focus() {}
 }
 
-async function loadStation(printImplementation = () => {}, { cloudMode = false, cloudAuthenticated = false } = {}) {
+async function loadStation(printImplementation = () => {}, { cloudMode = false, cloudAuthenticated = false, now = null } = {}) {
+  const ClockDate = now ? class extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return Date.parse(now); } } : Date;
   const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(match => [match[1], new Element()]));
   const timers = [];
   const cloudCalls = [];
@@ -32,14 +33,14 @@ async function loadStation(printImplementation = () => {}, { cloudMode = false, 
     async browserHeartbeat() { cloudCalls.push('heartbeat'); }
   }
   const context = vm.createContext({
-    console, Date, Intl, URLSearchParams, Uint8Array, ArrayBuffer,
+    console, Date: ClockDate, Intl, URLSearchParams, Uint8Array, ArrayBuffer,
     location: { search: '?direto=1' },
     setInterval() { return 1; }, clearInterval() {},
     setTimeout(callback, delay) { timers.push({ callback, delay }); return timers.length; }, clearTimeout() {},
     document: { hidden: false, getElementById(id) { assert.ok(elements.has(id), `Missing station element #${id}`); return elements.get(id); }, createElement() { return new Element(); }, addEventListener() {} },
     window: { DURVEX_CLOUD_MODE: cloudMode, fetch: async () => { throw new Error('Unexpected direct station fetch'); }, DurvexCloudStore: FakeCloudStore, crypto: webcrypto, PDFLib, showDirectoryPicker: async () => { cloudCalls.push('folder-picker'); return { name: 'DURVEX' }; }, isSecureContext: true, confirm() { return true; }, addEventListener() {}, btoa(value) { return Buffer.from(value, 'binary').toString('base64'); }, printJS: printImplementation },
   });
-  const modified = source.replace(/  initialize\(\);\s*\}\)\(\);\s*$/, '  globalThis.__test={state,mergePrepared,printAll,refresh,retryLast,render};globalThis.__done=initialize();\n})();');
+  const modified = source.replace(/  initialize\(\);\s*\}\)\(\);\s*$/, '  globalThis.__test={state,mergePrepared,printAll,refresh,retryLast,render,readyJobs};globalThis.__done=initialize();\n})();');
   assert.notEqual(modified, source);
   vm.runInContext(modified, context, { filename: 'station.js' });
   await context.__done;
@@ -113,6 +114,36 @@ test('one click books the batch before printing and duplicate callbacks never ma
   assert.ok(options.printable.startsWith('JVBER'));
   assert.ok(timers.some(timer => timer.delay === 300000));
   assert.ok(!calls.includes('submitted'));
+});
+
+test('tomorrow at 13h is visible and printable now without being treated as a release time', async () => {
+  let printCalls = 0;
+  const { api, elements } = await loadStation(options => { printCalls += 1; options.onLoadingEnd(); }, { cloudMode: true, cloudAuthenticated: true, now: '2026-12-01T12:00:00.000Z' });
+  const prepared = await preparedBatch();
+  prepared.jobs[0].dueAt = '2026-12-02T16:00:00.000Z';
+  prepared.jobs[1].dueAt = '2026-12-04T16:00:00.000Z';
+  const calls = connectMock(api, prepared);
+  api.state.jobs.reverse();
+  api.render();
+  assert.equal(elements.get('count').textContent, 2);
+  assert.equal(elements.get('print-all').disabled, false);
+  assert.equal(elements.get('primary-label').textContent, 'IMPRIMIR TUDO');
+  assert.equal(elements.get('deadline').textContent, 'Prazo de postagem: amanhã até 13:00. Você já pode imprimir.');
+  assert.deepEqual(Array.from(api.readyJobs(), job => job.id), ['job-0', 'job-1']);
+  await api.printAll();
+  await settle();
+  assert.equal(printCalls, 1, 'The stub receives a real merged PDF; no Windows printer is invoked by this test');
+  assert.deepEqual(calls, ['prepare', 'print_requested']);
+});
+
+test('operator deadlines show the full date for a later day and keep the São Paulo time', async () => {
+  const { api, elements } = await loadStation(() => {}, { cloudMode: true, cloudAuthenticated: true, now: '2026-12-01T12:00:00.000Z' });
+  const prepared = await preparedBatch();
+  prepared.jobs.forEach(job => { job.dueAt = '2026-12-04T16:00:00.000Z'; });
+  connectMock(api, prepared);
+  api.render();
+  assert.equal(elements.get('deadline').textContent, 'Prazo de postagem: 04/12/2026 até 13:00. Você já pode imprimir.');
+  assert.equal(elements.get('print-all').disabled, false);
 });
 
 test('an error cannot be overwritten by the PrintJS cleanup callback', async () => {

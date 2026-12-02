@@ -28,10 +28,6 @@ async function verifyPassword(password,stored,fallback) {
 const cookie = (token,ms) => `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${Math.floor(ms/1000)}`;
 const rows = value => value?.results || [];
 const toJob = row => ({id:row.id,title:row.title,filename:row.filename,bytes:row.bytes,pages:row.pages,sha256:row.sha256,dueAt:row.due_at,status:row.status,createdAt:row.created_at,updatedAt:row.updated_at,requestedAt:row.requested_at,attemptId:row.attempt_id,error:row.error,purged:Boolean(row.purged),printedAt:null,submittedAt:null});
-const brazilDay = value => {
- const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(value)).map(x=>[x.type,x.value]));
- return `${parts.year}-${parts.month}-${parts.day}`;
-};
 
 function response(value,status=200,extra={}) { return new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',...extra}}); }
 function decodeHeader(request,name,fallback='') { try { return decodeURIComponent(request.headers.get(name)||fallback).normalize('NFC'); } catch { fail(400,'O nome do arquivo não pôde ser lido.','invalid_header'); } }
@@ -185,8 +181,10 @@ async function route(request,env) {
  if(path==='/api/print/prepare'&&request.method==='POST') {
   const input=await readJson(request);if(input.jobIds!==undefined&&(!Array.isArray(input.jobIds)||input.jobIds.length>20||input.jobIds.some(id=>!UUID.test(id))))fail(400,'Seleção de arquivos inválida.','invalid_job_ids');
   if(await db.prepare("SELECT id FROM print_requests WHERE status='printing'").first())fail(409,'Uma impressão já está sendo preparada. Aguarde e confira o papel.','printing_active');
-  const today=brazilDay(nowIso()),selected=rows(await db.prepare("SELECT * FROM jobs WHERE status='pending' AND purged=0 ORDER BY due_at,created_at").all()).filter(job=>brazilDay(job.due_at)<=today&&(!input.jobIds||input.jobIds.includes(job.id)));
-  if(input.jobIds&&selected.length!==new Set(input.jobIds).size)fail(409,'Algum arquivo não está liberado para hoje ou já mudou de situação.','selection_changed');
+  // due_at is the posting deadline, not a release date. Every pending file is
+  // printable immediately so tomorrow's orders can be packed the day before.
+  const selected=rows(await db.prepare("SELECT * FROM jobs WHERE status='pending' AND purged=0 ORDER BY due_at,created_at").all()).filter(job=>!input.jobIds||input.jobIds.includes(job.id));
+  if(input.jobIds&&selected.length!==new Set(input.jobIds).size)fail(409,'Algum arquivo já mudou de situação. Atualize a fila antes de imprimir.','selection_changed');
   if(!selected.length)return response({requestId:crypto.randomUUID(),preparedAt:nowIso(),jobs:[]});
   if(selected.length>20||selected.reduce((n,j)=>n+j.bytes,0)>BATCH_BYTES||selected.reduce((n,j)=>n+j.pages,0)>500)fail(413,'O lote passa de 40 MB, 500 etiquetas ou 20 arquivos. Peça para preparar um PDF com o lote completo ou reduzir a seleção.','batch_too_large');
   // Validate every stored source before reserving any job; do not silently skip a damaged PDF.

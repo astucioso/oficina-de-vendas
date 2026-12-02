@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import vm from 'node:vm';
 import test from 'node:test';
 
@@ -38,7 +38,8 @@ class Element {
   showModal() { this.open = true; }
 }
 
-async function loadUI(demo, { staticMode = false, cloudMode = false, directoryPicker = null, savedHandle = null, availableIndexedDB = false, sessionResult = { authenticated: false }, hash = '' } = {}) {
+async function loadUI(demo, { staticMode = false, cloudMode = false, directoryPicker = null, savedHandle = null, availableIndexedDB = false, sessionResult = { authenticated: false }, hash = '', now = null } = {}) {
+  const ClockDate = now ? class extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return Date.parse(now); } } : Date;
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
   const elements = new Map(ids.map((id) => [id, new Element(id)]));
   elements.get('queue-filter').value = 'active';
@@ -87,7 +88,7 @@ async function loadUI(demo, { staticMode = false, cloudMode = false, directoryPi
   const context = vm.createContext({
     console,
     Intl,
-    Date,
+    Date: ClockDate,
     Headers,
     URLSearchParams,
     setTimeout() { return 1; },
@@ -113,7 +114,7 @@ async function loadUI(demo, { staticMode = false, cloudMode = false, directoryPi
       return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), async json() { if (path === '/api/session') return sessionResult; if (path === '/api/jobs') return { jobs: [], device: null }; if (path === '/api/transport') return { mode: 'cloud', configured: true }; return { authenticated: true, role: 'admin' }; } };
     },
   });
-  const instrumented = source.replace(/  init\(\);\s*\}\)\(\);\s*$/, '  globalThis.__test = { state, api, escapeHTML, dueISO, saoPauloDate, formatBytes, jobRow, renderJobs, renderDevice, renderSelectedFiles, hasFolderTransport, addFiles }; globalThis.__done = init();\n})();');
+  const instrumented = source.replace(/  init\(\);\s*\}\)\(\);\s*$/, '  globalThis.__test = { state, api, escapeHTML, dueISO, saoPauloDate, formatBytes, jobRow, renderJobs, renderDevice, renderSelectedFiles, hasFolderTransport, getReadyJobs, addFiles }; globalThis.__done = init();\n})();');
   assert.notEqual(instrumented, source, 'Test harness must instrument the expected IIFE tail');
   vm.runInContext(instrumented, context, { filename: 'app.js' });
   await context.__done;
@@ -172,6 +173,35 @@ test('13h is encoded in Brasília time even if the administrator uses another lo
   assert.equal(api.dueISO('2026-12-01', '13:00'), '2026-12-01T16:00:00.000Z');
   assert.equal(api.saoPauloDate('2026-12-02T01:00:00.000Z'), '2026-12-01');
   assert.throws(() => api.dueISO('', '13:00'));
+});
+
+test('a future posting deadline is available immediately in the administrator queue', async () => {
+  const { api, elements } = await loadUI('admin', { cloudMode: true, now: '2026-12-01T12:00:00.000Z' });
+  api.state.jobs = [
+    { id: 'future-later', title: 'Prazo mais distante', filename: 'depois.pdf', bytes: 1000, status: 'pending', dueAt: '2026-12-04T16:00:00.000Z', createdAt: '2026-12-01T11:00:00.000Z' },
+    { id: 'already-requested', title: 'Solicitado antes', filename: 'antes.pdf', bytes: 1000, status: 'print_requested', dueAt: '2026-12-01T16:00:00.000Z', createdAt: '2026-12-01T11:00:00.000Z' },
+    { id: 'future-tomorrow', title: 'Prazo de amanhã', filename: 'amanha.pdf', bytes: 1000, status: 'pending', dueAt: '2026-12-02T16:00:00.000Z', createdAt: '2026-12-01T11:00:00.000Z' },
+  ];
+  api.renderJobs();
+  assert.deepEqual(Array.from(api.getReadyJobs(), job => job.id), ['future-tomorrow', 'future-later']);
+  assert.equal(elements.get('pending-count').textContent, 2);
+  assert.equal(elements.get('pending-caption').textContent, 'Disponíveis para imprimir agora');
+  const queue = elements.get('queue-list').innerHTML;
+  assert.ok(queue.indexOf('Prazo de amanhã') < queue.indexOf('Prazo mais distante'));
+  assert.match(queue, /Amanhã até 13:00/);
+  assert.ok(!queue.includes('Solicitado antes'));
+});
+
+test('all public interface and shortcut text uses the DURVEX name', async () => {
+  const root = new URL('../public/', import.meta.url);
+  async function inspect(folder) {
+    for (const entry of await readdir(folder, { withFileTypes: true })) {
+      const path = new URL(entry.name + (entry.isDirectory() ? '/' : ''), folder);
+      if (entry.isDirectory()) await inspect(path);
+      else if (/\.(?:html|js|ps1)$/i.test(entry.name)) assert.ok(!/madeireira/i.test(await readFile(path, 'utf8')), `Obsolete name in ${path.pathname}`);
+    }
+  }
+  await inspect(root);
 });
 
 test('invalid and oversized files do not enter the selected upload list', async () => {

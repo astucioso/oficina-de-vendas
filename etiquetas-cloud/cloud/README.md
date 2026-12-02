@@ -27,7 +27,7 @@ O responsável cria uma senha de 12 a 256 caracteres no próprio site. O servido
 
 - Até 20 MiB por PDF, 500 páginas por arquivo e 300 MiB de PDFs privados no banco.
 - Cada preparação aceita até 20 arquivos, 500 páginas e 40 MiB somados. Para vários pedidos, exporte um PDF do lote no marketplace.
-- Os arquivos de hoje e atrasados ficam disponíveis; arquivos de dias futuros aguardam o dia em Brasília.
+- O prazo informado é a data limite de postagem. Todo arquivo pendente fica disponível para imprimir imediatamente, inclusive quando o prazo é amanhã ou em outro dia futuro. Assim os pedidos podem ser separados e embalados com antecedência.
 - O cron remove as cópias PDF de arquivos `print_requested`, `cancelled` ou `failed` depois de 30 dias. O histórico de metadados continua disponível. Fontes `pending`, `printing` ou `uncertain` são preservadas.
 - `PDF_RETENTION_DAYS` pode ajustar a retenção entre 7 e 365 dias. A administração pode arquivar um PDF finalizado antes disso por `POST /api/jobs/:id/archive` com `{ "confirmDelete": true }`.
 - PDFLib valida documentos reais no Worker. PDFs grandes podem exigir mais CPU que a franquia gratuita de uma invocação; verifique a execução real no plano da conta. Os testes locais não medem a franquia do provedor.

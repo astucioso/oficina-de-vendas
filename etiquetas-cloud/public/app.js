@@ -77,8 +77,7 @@
   }
 
   function getReadyJobs() {
-    const today = saoPauloDate();
-    return state.jobs.filter((job) => job.status === 'pending' && saoPauloDate(job.dueAt) <= today);
+    return state.jobs.filter((job) => job.status === 'pending').sort((a, b) => new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime());
   }
 
   function hasFolderTransport() {
@@ -89,7 +88,7 @@
   function setupCloudUI() {
     $('login-badge').textContent = 'ACESSO DO ADMINISTRADOR';
     $('login-title').textContent = 'Entrar na central online';
-    $('login-description').textContent = 'Entre com sua senha para enviar os PDFs. Eles ficam na central online e aparecem na tela de impressão da madeireira.';
+    $('login-description').textContent = 'Entre com sua senha para enviar os PDFs. Eles ficam na central online e aparecem na tela de impressão da DURVEX.';
     $('password-fields').hidden = false;
     $('password').disabled = false;
     $('password').required = true;
@@ -165,7 +164,7 @@
   function setupStaticWelcome() {
     $('login-badge').textContent = 'CONECTE SUA PASTA PRIVADA';
     $('login-title').textContent = 'Conectar pasta de envio';
-    $('login-description').textContent = 'Escolha a pasta do OneDrive ou Google Drive compartilhada com o computador da madeireira. Seus PDFs ficam nessa pasta.';
+    $('login-description').textContent = 'Escolha a pasta do OneDrive ou Google Drive compartilhada com o computador da DURVEX. Seus PDFs ficam nessa pasta.';
     $('password-fields').hidden = true;
     $('password').required = false;
     $('password').disabled = true;
@@ -389,24 +388,24 @@
       $('folder-settings').hidden = true;
       $('pair-button').hidden = false;
       $('pair-button').textContent = device ? 'Conectar outro computador' : 'Gerar código para o Osmir';
-      $('device-detail').textContent = device ? (online ? 'A tela de impressão está conectada à central online e recebe os arquivos enviados por você.' : `Último sinal: ${lastSeenValue ? `${formatDay(lastSeenValue).toLowerCase()}, às ${formatTime(lastSeenValue)}` : 'ainda não recebido'}. Abra a tela de impressão no computador da madeireira.`) : 'Gere um código de 6 dígitos e digite esse código na tela de impressão do computador da madeireira. A conexão fica lembrada nesse navegador.';
-      $('device-steps').innerHTML = '<li>Abra “Abrir tela de impressão” no computador da madeireira.</li><li>Na primeira vez, digite o código de 6 dígitos gerado nesta central.</li><li>Defina a Knup como impressora padrão do Windows, com papel 100 × 150 mm, e faça um teste.</li><li>Para dispensar a janela de confirmação, use o atalho do Chrome preparado em Configurações na tela de impressão.</li>';
+      $('device-detail').textContent = device ? (online ? 'A tela de impressão está conectada à central online e recebe os arquivos enviados por você.' : `Último sinal: ${lastSeenValue ? `${formatDay(lastSeenValue).toLowerCase()}, às ${formatTime(lastSeenValue)}` : 'ainda não recebido'}. Abra a tela de impressão no computador da DURVEX.`) : 'Gere um código de 6 dígitos e digite esse código na tela de impressão do computador da DURVEX. A conexão fica lembrada nesse navegador.';
+      $('device-steps').innerHTML = '<li>Abra “Abrir tela de impressão” no computador da DURVEX.</li><li>Na primeira vez, digite o código de 6 dígitos gerado nesta central.</li><li>Defina a Knup como impressora padrão do Windows, com papel 100 × 150 mm, e faça um teste.</li><li>Para dispensar a janela de confirmação, use o atalho do Chrome preparado em Configurações na tela de impressão.</li>';
       return;
     }
     // The Windows application shipped in this release reads the shared folder.
     // HTTP pairing remains a server capability, not an operator setup option.
     if (device) {
-      $('device-detail').textContent = online ? 'A tela de impressão está aberta. Os arquivos chegam quando a pasta compartilhada sincroniza.' : (lastSeenValue ? `Último sinal: ${formatDay(lastSeenValue).toLowerCase()}, às ${formatTime(lastSeenValue)}. Abra a tela de impressão no computador da madeireira.` : 'Abra a tela de impressão no computador da madeireira.');
+      $('device-detail').textContent = online ? 'A tela de impressão está aberta. Os arquivos chegam quando a pasta compartilhada sincroniza.' : (lastSeenValue ? `Último sinal: ${formatDay(lastSeenValue).toLowerCase()}, às ${formatTime(lastSeenValue)}. Abra a tela de impressão no computador da DURVEX.` : 'Abra a tela de impressão no computador da DURVEX.');
     } else {
-      $('device-detail').textContent = 'Abra a tela de impressão deste site no computador da madeireira e conecte a mesma pasta compartilhada. A Knup deve estar como impressora padrão no Windows.';
+      $('device-detail').textContent = 'Abra a tela de impressão deste site no computador da DURVEX e conecte a mesma pasta compartilhada. A Knup deve estar como impressora padrão no Windows.';
     }
     $('pair-button').hidden = true;
     $('pair-button').textContent = device ? 'Conectar outro computador' : 'Gerar código de conexão';
     $('folder-settings').hidden = false;
     if (hasFolderTransport() && document.activeElement !== $('folder-path')) $('folder-path').value = state.transport.folderPath;
-    $('folder-status').textContent = hasFolderTransport() ? 'Pasta configurada. Os novos arquivos serão enviados por ela.' : 'Configure esta pasta antes do primeiro envio à madeireira.';
+    $('folder-status').textContent = hasFolderTransport() ? 'Pasta configurada. Os novos arquivos serão enviados por ela.' : 'Configure esta pasta antes do primeiro envio à DURVEX.';
     $('folder-status').classList.toggle('configured', hasFolderTransport());
-    $('device-steps').innerHTML = '<li>Abra “Abrir tela de impressão” no computador da madeireira.</li><li>Conecte a mesma pasta compartilhada de etiquetas nesse computador.</li><li>Defina a Knup como impressora padrão do Windows, com papel 100 × 150 mm, e faça um teste.</li><li>Para dispensar a janela de confirmação, use o atalho do Chrome preparado em Configurações na tela de impressão.</li>';
+    $('device-steps').innerHTML = '<li>Abra “Abrir tela de impressão” no computador da DURVEX.</li><li>Conecte a mesma pasta compartilhada de etiquetas nesse computador.</li><li>Defina a Knup como impressora padrão do Windows, com papel 100 × 150 mm, e faça um teste.</li><li>Para dispensar a janela de confirmação, use o atalho do Chrome preparado em Configurações na tela de impressão.</li>';
   }
 
   function jobRow(job) {
@@ -436,7 +435,7 @@
     $('submitted-count').textContent = submittedToday.length;
     $('attention-count').textContent = attentionJobs.length;
     $('attention-caption').textContent = attentionJobs.length ? 'Confira antes de reenviar' : 'Nenhum problema encontrado';
-    $('pending-caption').textContent = pendingJobs.length !== ready.length ? `${ready.length} liberados para hoje · ${pendingJobs.length - ready.length} para outra data` : 'Arquivos prontos na fila';
+    $('pending-caption').textContent = 'Disponíveis para imprimir agora';
     const banner = $('attention-banner');
     if (state.transportError) {
       banner.hidden = false;
@@ -587,7 +586,7 @@
     $('pdf-files').value = '';
     $('upload-progress').hidden = true;
     renderSelectedFiles();
-    if (succeeded) showToast(isCloud ? `${succeeded} ${succeeded === 1 ? 'arquivo salvo' : 'arquivos salvos'} na fila online de impressão.` : `${succeeded} ${succeeded === 1 ? 'arquivo adicionado' : 'arquivos adicionados'} à central. A chegada na madeireira depende da sincronização da pasta.`);
+    if (succeeded) showToast(isCloud ? `${succeeded} ${succeeded === 1 ? 'arquivo salvo' : 'arquivos salvos'} na fila online de impressão.` : `${succeeded} ${succeeded === 1 ? 'arquivo adicionado' : 'arquivos adicionados'} à central. A chegada na DURVEX depende da sincronização da pasta.`);
     if (failures.length) showToast(failures.slice(0, 2).join(' ') + (failures.length > 2 ? ` Mais ${failures.length - 2} arquivos precisam de conferência.` : ''), 'error', 14000);
     await refreshJobs({ silent: true });
   }
