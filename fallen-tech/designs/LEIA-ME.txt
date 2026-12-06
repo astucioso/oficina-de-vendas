@@ -1,0 +1,41 @@
+FalleN tech · Galeria e arquivos de marca
+
+COMO ABRIR
+Depois de extrair o ZIP inteiro, abra index.html no navegador. Os materiais, as fontes e as prévias funcionam offline. Use a busca e os filtros e abra qualquer prévia para ampliar. Na galeria publicada, o botão Site da FalleN leva à página de atendimento.
+
+COMO BAIXAR
+Cada peça oferece os formatos disponíveis. Use PNG para redes sociais, SVG para edição vetorial e PDF gráfico para enviar à gráfica. Os arquivos de impressão seguem as medidas indicadas abaixo.
+
+MARCA
+A estrela 07 e o lettering angular foram preservados. Logo contém versões horizontais, verticais, monocromáticas e a estrela isolada. Os SVGs e os PDFs de impressão são vetoriais. Os PNGs são exportações para uso digital.
+
+TEXTOS EDITÁVEIS
+Os arquivos em Editaveis/Texto-editavel mantêm o texto de serviço e contato como texto, com as fontes incorporadas ao SVG. O logotipo permanece como desenho. Para editar em aplicativo que não leia as fontes incorporadas, instale os TTFs da pasta Fontes.
+Os arquivos em Editaveis na pasta principal têm os textos em curvas para preservar a aparência. Use essas versões para a composição final sem substituição de fonte.
+
+CARTÕES
+Arquivo de gráfica: Impressao/Cartao-90x50mm-CMYK-3mm.pdf.
+São duas páginas: frente e verso. Corte de 90 × 50 mm, página total de 96 × 56 mm, com 3 mm de sangria em cada lado. Cor em CMYK e todos os elementos vetoriais. QR de 22 mm já inclui a área livre.
+Arquivo de prova em A4: Impressao/Cartoes-A4-10-por-folha.pdf.
+Contém 10 cartões por página, frente na primeira e verso na segunda. Imprima a 100%, sem ajustar à página, frente e verso pela borda longa. Confira o registro da impressora numa folha antes da tiragem. As marcas ficam na área de sangria.
+
+FLYER E PANFLETO
+Flyer A5: corte de 148 × 210 mm, com frente e verso; 3 mm de sangria, total de 154 × 216 mm. QR de 27 mm.
+Panfleto A6: corte de 105 × 148 mm, com uma face; 3 mm de sangria.
+Cartaz A4: corte de 210 × 297 mm, com 3 mm de sangria.
+
+OUTROS IMPRESSOS
+Banner de 60 × 90 cm e faixa de 120 × 40 cm: arte no tamanho final com 5 mm de sangria. A reserva para barra e ilhós deve seguir o acabamento da gráfica.
+Adesivo: corte circular de 70 mm, com arte de sangria e faca de corte separada em SVG. A prévia é quadrada porque inclui a área descartada no corte circular.
+Placa de balcão: corte de 10 × 15 cm, com QR de 56 mm e sangria de 3 mm.
+Papel timbrado, orçamento e pedido de serviço: A4 para impressão e preenchimento. São modelos de papelaria sem cláusulas comerciais.
+Os PDFs usam cores DeviceCMYK. Não são arquivos certificados PDF/X e não têm perfil ICC específico de uma impressora. Faça a prova de cor com a gráfica antes da tiragem.
+
+REDES SOCIAIS
+4 posts 1080 × 1350, 4 stories/status 1080 × 1920, carrossel com 3 artes, capas 1920 × 640 e 1640 × 624, peça quadrada 1080 × 1080 e cinco capas de destaque. As margens dos stories reservam a área central para o conteúdo.
+
+CONTATO
+WhatsApp (18) 99778-0209
+Birigui, SP
+https://wa.me/5518997780209
+QRs, links e cartão VCF usam o mesmo contato. O símbolo do WhatsApp foi mantido a partir dos arquivos oficiais da Meta.
