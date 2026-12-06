@@ -50,8 +50,9 @@ h1 em{font-style:normal;color:var(--light-red);white-space:nowrap}
 .hero-description{max-width:490px;margin-bottom:26px;font-size:clamp(1.015rem,1.55vw,1.16rem);color:var(--soft)}
 .hero-actions{display:flex;flex-wrap:wrap;gap:10px}
 .hero-art{display:grid;align-self:stretch;margin:0;grid-template-rows:1fr auto;min-width:0;padding:34px 0 22px;position:relative}
-.hero-art img{width:106%;max-width:none;height:100%;max-height:540px;align-self:center;justify-self:center;object-fit:contain;pointer-events:none}
-.hero-art figcaption{justify-self:end;align-self:end;color:#93939c;font-size:.81rem;letter-spacing:.012em}
+.hero-art picture{display:grid;align-items:center;min-width:0;height:100%}
+.hero-art img{width:100%;max-width:100%;height:auto;max-height:540px;align-self:center;justify-self:center;object-fit:contain;pointer-events:none;mix-blend-mode:lighten;mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent),linear-gradient(#000 96%,transparent);mask-composite:intersect}
+.hero-art figcaption{justify-self:end;align-self:end;color:#b9b9c0;font-size:.875rem;letter-spacing:.012em}
 
 .section{padding-block:78px}
 .services,.builds,.faq{background:var(--bg)}

@@ -1,0 +1,170 @@
+{
+  "branding": "FalleN tech",
+  "profile": {
+    "username": "fallentechh",
+    "name": "FalleN tech | Birigui",
+    "bio": "Montagem de PCs, manutenção e upgrades\nFormatação e limpeza interna\nBirigui, SP\nOrçamentos pelo WhatsApp",
+    "website": "https://astucioso.github.io/oficina-de-vendas/fallen-tech/",
+    "whatsapp": "https://wa.me/5518997780209",
+    "avatar": "Avatar-FalleN-Estrela07.png",
+    "avatar_svg": "Vetores/Avatar-FalleN-Estrela07.svg"
+  },
+  "preview": "Prancha-feed-3x3.png",
+  "publish_sequence": [
+    9,
+    8,
+    7,
+    6,
+    5,
+    4,
+    3,
+    2,
+    1
+  ],
+  "posts": [
+    {
+      "position": 1,
+      "publish_order": 9,
+      "title": "Apresentação da FalleN tech",
+      "png": "Posts/01-Institucional.png",
+      "jpeg": "Posts-JPEG/01-Institucional.jpg",
+      "svg": "Vetores/Posts/01-Institucional.svg",
+      "width": 1080,
+      "height": 1350,
+      "theme": "black",
+      "caption": "A FalleN tech atende em Birigui com montagem de PCs sob medida, manutenção, limpeza interna, formatação do Windows e upgrades de SSD e memória RAM.\n\nSe você quer montar um computador ou resolver um problema no que já usa, fale conosco e conte o que precisa.\n\nWhatsApp (18) 99778-0209\nBirigui, SP",
+      "alt_text": "Apresentação da FalleN tech. Arte tipográfica da FalleN tech. WhatsApp (18) 99778-0209, Birigui, SP."
+    },
+    {
+      "position": 2,
+      "publish_order": 8,
+      "title": "Montagem sob medida",
+      "png": "Posts/02-Montagem-sob-medida.png",
+      "jpeg": "Posts-JPEG/02-Montagem-sob-medida.jpg",
+      "svg": "Vetores/Posts/02-Montagem-sob-medida.svg",
+      "width": 1080,
+      "height": 1350,
+      "theme": "white",
+      "caption": "Quer montar um PC para trabalhar, estudar ou jogar? Informe os programas ou jogos que usa, o que pretende investir e se já tem algum componente. A configuração e o valor final são definidos no orçamento.\n\nWhatsApp (18) 99778-0209\nBirigui, SP",
+      "alt_text": "Montagem sob medida. Arte tipográfica da FalleN tech. WhatsApp (18) 99778-0209, Birigui, SP."
+    },
+    {
+      "position": 3,
+      "publish_order": 7,
+      "title": "Manutenção de PCs",
+      "png": "Posts/03-Manutencao.png",
+      "jpeg": "Posts-JPEG/03-Manutencao.jpg",
+      "svg": "Vetores/Posts/03-Manutencao.svg",
+      "width": 1080,
+      "height": 1350,
+      "theme": "red",
+      "caption": "Seu computador trava, reinicia sozinho, esquenta ou parou de ligar? Envie o modelo do equipamento e descreva quando o problema começou. Isso ajuda a orientar a avaliação e o orçamento do reparo.\n\nWhatsApp (18) 99778-0209\nBirigui, SP",
+      "alt_text": "Manutenção de PCs. Arte tipográfica da FalleN tech. WhatsApp (18) 99778-0209, Birigui, SP."
+    },
+    {
+      "position": 4,
+      "publish_order": 6,
+      "title": "Upgrades de SSD e RAM",
+      "png": "Posts/04-Upgrades-SSD-e-RAM.png",
+      "jpeg": "Posts-JPEG/04-Upgrades-SSD-e-RAM.jpg",
+      "svg": "Vetores/Posts/04-Upgrades-SSD-e-RAM.svg",
+      "width": 1080,
+      "height": 1350,
+      "theme": "white",
+      "caption": "Um SSD pode melhorar a abertura do sistema e dos programas. Mais memória RAM pode ajudar quando você usa vários aplicativos ao mesmo tempo. Envie a configuração atual para avaliarmos o que faz sentido e quais peças são compatíveis.\n\nWhatsApp (18) 99778-0209\nBirigui, SP",
+      "alt_text": "Upgrades de SSD e RAM. Arte tipográfica da FalleN tech. WhatsApp (18) 99778-0209, Birigui, SP."
+    },
+    {
+      "position": 5,
+      "publish_order": 5,
+      "title": "Limpeza interna",
+      "png": "Posts/05-Limpeza-interna.png",
+      "jpeg": "Posts-JPEG/05-Limpeza-interna.jpg",
+      "svg": "Vetores/Posts/05-Limpeza-interna.svg",
+      "width": 1080,
+      "height": 1350,
+      "theme": "red",
+      "caption": "Poeira acumulada pode atrapalhar a ventilação do gabinete. Se o PC esquenta ou faz mais barulho do que antes, converse com a FalleN tech sobre limpeza interna e avaliação da ventilação.\n\nWhatsApp (18) 99778-0209\nBirigui, SP",
+      "alt_text": "Limpeza interna. Arte tipográfica da FalleN tech. WhatsApp (18) 99778-0209, Birigui, SP."
+    },
+    {
+      "position": 6,
+      "publish_order": 4,
+      "title": "Formatação de Windows",
+      "png": "Posts/06-Formatacao-de-Windows.png",
+      "jpeg": "Posts-JPEG/06-Formatacao-de-Windows.jpg",
+      "svg": "Vetores/Posts/06-Formatacao-de-Windows.svg",
+      "width": 1080,
+      "height": 1350,
+      "theme": "black",
+      "caption": "A formatação inclui instalação limpa do Windows, drivers e atualizações essenciais. Há também um plano com ajustes de desempenho e configuração inicial personalizada.\n\nInforme se precisa de ajuda com backup antes de começar. As licenças do Windows e do Office são cobradas à parte.\n\nWhatsApp (18) 99778-0209\nBirigui, SP",
+      "alt_text": "Formatação de Windows. Arte tipográfica da FalleN tech. WhatsApp (18) 99778-0209, Birigui, SP."
+    },
+    {
+      "position": 7,
+      "publish_order": 3,
+      "title": "Diagnóstico de PC",
+      "png": "Posts/07-Diagnostico.png",
+      "jpeg": "Posts-JPEG/07-Diagnostico.jpg",
+      "svg": "Vetores/Posts/07-Diagnostico.svg",
+      "width": 1080,
+      "height": 1350,
+      "theme": "red",
+      "caption": "Quando o PC trava, descreva o que estava fazendo e diga se ele também reinicia, perde vídeo ou mostra algum código de erro. Se possível, envie a configuração atual. Assim podemos combinar a avaliação com mais contexto.\n\nWhatsApp (18) 99778-0209\nBirigui, SP",
+      "alt_text": "Diagnóstico de PC. Arte tipográfica da FalleN tech. WhatsApp (18) 99778-0209, Birigui, SP."
+    },
+    {
+      "position": 8,
+      "publish_order": 2,
+      "title": "Como atendemos",
+      "png": "Posts/08-Como-atendemos.png",
+      "jpeg": "Posts-JPEG/08-Como-atendemos.jpg",
+      "svg": "Vetores/Posts/08-Como-atendemos.svg",
+      "width": 1080,
+      "height": 1350,
+      "theme": "black",
+      "caption": "O atendimento começa pelo WhatsApp. Conte o que você precisa e informe o modelo ou a configuração do computador.\n\nDepois, combinamos a avaliação e enviamos o orçamento com o serviço e as peças, quando necessárias. O trabalho segue após a sua aprovação.\n\nWhatsApp (18) 99778-0209\nBirigui, SP",
+      "alt_text": "Como atendemos. Arte tipográfica da FalleN tech. WhatsApp (18) 99778-0209, Birigui, SP."
+    },
+    {
+      "position": 9,
+      "publish_order": 1,
+      "title": "Orçamentos em Birigui",
+      "png": "Posts/09-Orcamentos-em-Birigui.png",
+      "jpeg": "Posts-JPEG/09-Orcamentos-em-Birigui.jpg",
+      "svg": "Vetores/Posts/09-Orcamentos-em-Birigui.svg",
+      "width": 1080,
+      "height": 1350,
+      "theme": "white",
+      "caption": "Precisa de montagem, manutenção, formatação ou upgrade em Birigui? Chame a FalleN tech no WhatsApp. Se já souber o modelo ou as peças do seu computador, inclua na mensagem para adiantar a avaliação.\n\nWhatsApp (18) 99778-0209\nBirigui, SP",
+      "alt_text": "Orçamentos em Birigui. Arte tipográfica da FalleN tech. WhatsApp (18) 99778-0209, Birigui, SP."
+    }
+  ],
+  "highlights": [
+    {
+      "title": "Montagem",
+      "png": "Destaques/Montagem.png",
+      "svg": "Vetores/Destaques/Montagem.svg"
+    },
+    {
+      "title": "Assistência",
+      "png": "Destaques/Assistencia.png",
+      "svg": "Vetores/Destaques/Assistencia.svg"
+    },
+    {
+      "title": "Upgrades",
+      "png": "Destaques/Upgrades.png",
+      "svg": "Vetores/Destaques/Upgrades.svg"
+    },
+    {
+      "title": "Orçamentos",
+      "png": "Destaques/Orcamentos.png",
+      "svg": "Vetores/Destaques/Orcamentos.svg"
+    },
+    {
+      "title": "Contato",
+      "png": "Destaques/Contato.png",
+      "svg": "Vetores/Destaques/Contato.svg"
+    }
+  ]
+}

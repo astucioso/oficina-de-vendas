@@ -21,7 +21,7 @@
   <meta property="og:image:alt" content="FalleN tech. Montagem e manutenção de PCs em Birigui.">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="preload" href="./assets/BarlowSemiCondensed-SemiBold.ttf" as="font" type="font/ttf" crossorigin>
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=20261206-b">
   <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -32,6 +32,7 @@
       "image": "https://astucioso.github.io/oficina-de-vendas/fallen-tech/assets/capa.png",
       "logo": "https://astucioso.github.io/oficina-de-vendas/fallen-tech/assets/logo.svg",
       "telephone": "+55 18 99778-0209",
+      "sameAs": ["https://www.instagram.com/fallentechh/"],
       "areaServed": { "@type": "City", "name": "Birigui", "containedInPlace": { "@type": "State", "name": "São Paulo" } },
       "contactPoint": { "@type": "ContactPoint", "contactType": "customer service", "telephone": "+55 18 99778-0209", "availableLanguage": "Portuguese" }
     }
@@ -73,8 +74,11 @@
           </div>
         </div>
         <figure class="hero-art">
-          <img src="./assets/hardware.svg" width="700" height="565" alt="" fetchpriority="high">
-          <figcaption>Ilustração de um PC sob medida</figcaption>
+          <picture>
+            <source media="(max-width: 760px)" srcset="./assets/pc-realista-800.webp" type="image/webp">
+            <img src="./assets/pc-realista-1440.webp" width="1440" height="1080" alt="Imagem ilustrativa de um PC preto com lateral de vidro, placa de vídeo horizontal e ventoinhas frontais vermelhas" fetchpriority="high" decoding="async">
+          </picture>
+          <figcaption>Imagem ilustrativa de uma montagem</figcaption>
         </figure>
       </div>
     </section>
@@ -215,6 +219,7 @@
       <p>Montagem e assistência técnica em Birigui, SP</p>
       <nav class="footer-links" aria-label="Rodapé">
         <a href="./designs/">Materiais da marca</a>
+        <a href="https://www.instagram.com/fallentechh/" target="_blank" rel="noopener noreferrer">Instagram</a>
         <a href="#topo">Voltar ao início</a>
       </nav>
     </div>

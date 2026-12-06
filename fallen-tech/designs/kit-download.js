@@ -112,7 +112,7 @@
         const index = next++;
         const entry = plan[index];
         try {
-          const response = await fetch(entry.url, { signal });
+          const response = await fetch(entry.url, { signal, cache: 'no-store' });
           if (!response.ok) throw new Error('HTTP ' + response.status);
           const bytes = new Uint8Array(await response.arrayBuffer());
           if (bytes.byteLength >= max32) throw new Error('Arquivo grande demais');
@@ -160,7 +160,7 @@
     const directory = new URL('./', location.href);
 
     try {
-      const response = await fetch(new URL('download-plan.json', directory), { signal: controller.signal });
+      const response = await fetch(new URL('download-plan.json', directory), { signal: controller.signal, cache: 'no-store' });
       if (!response.ok) throw new Error('A lista de arquivos do kit está indisponível.');
       const plan = checkPlan(await response.json(), directory);
       const zip = await fetchArchive(plan, controller.signal);
